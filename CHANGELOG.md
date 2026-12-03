@@ -1,6 +1,10 @@
 # 更新记录
 
-当前版本 **v1.10.0 · 第 36 次源码迭代**。
+当前版本 **v1.10.1 · 第 37 次源码迭代**。
+
+## v1.10.1 (2026-12-03)
+
+- **修复 Desktop 18.x 分块托管策略识别导致“安装并维护”不可用**（`Read-DesktopCodeManifest.cjs`、`Test-ClaudeDesktopCodeManifest.ps1`）：官方 Desktop `18.19841.1` 将 `flatKey:"disableAutoUpdates"` 架构定义从主构建块拆分至同目录 `managedConfigSchemas.js` 并通过 `require("./managedConfigSchemas.js")` 加载；旧读取器仅在主块内查找该字段，导致 `desktopUpdatePolicySupported` 与 `codeAutomaticUpdatesControlled` 均误判为 `false`，使已下载官方包在核验阶段失败并禁用“安装并维护”。修复后仅接受主块自身或其显式相对 `require("./<sibling>.js")` 加载的打包构建块，拒绝未引用块、unpacked 块与路径穿越；输出新增 `desktopUpdatePolicyChunk` 审计字段，保留既有 `[CCD-autoupdate]` 企业策略提前返回守卫及全部签名/哈希门禁。
 
 ## v1.10.0 (2026-11-24)
 

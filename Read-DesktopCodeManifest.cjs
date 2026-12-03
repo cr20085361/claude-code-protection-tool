@@ -11,12 +11,21 @@ try {
   fs.readSync(fd, raw, 0, raw.length, 16);
   const tree = JSON.parse(raw.toString());
   const offset = 8 + header.readUInt32LE(4);
+  const buildFiles = tree.files['.vite'].files.build.files;
+  const readBuildJs = fileName => {
+    if (!fileName.endsWith('.js') || !Object.hasOwn(buildFiles, fileName)) return null;
+    const fileEntry = buildFiles[fileName];
+    if (!fileEntry || fileEntry.unpacked) return null;
+    const buf = Buffer.alloc(fileEntry.size);
+    fs.readSync(fd, buf, 0, buf.length, offset + Number(fileEntry.offset));
+    return { buffer: buf, source: buf.toString() };
+  };
   let found;
-  for (const [name, entry] of Object.entries(tree.files['.vite'].files.build.files)) {
+  for (const [name, entry] of Object.entries(buildFiles)) {
     if (!name.endsWith('.js') || entry.unpacked) continue;
-    const buffer = Buffer.alloc(entry.size);
-    fs.readSync(fd, buffer, 0, buffer.length, offset + Number(entry.offset));
-    const source = buffer.toString();
+    const loaded = readBuildJs(name);
+    if (!loaded) continue;
+    const { buffer, source } = loaded;
     // Vendor minification changes function names between releases. Read only JSON
     // data, without evaluating any JavaScript from the installed application.
     const candidates = [...source.matchAll(/JSON\.parse\('(\{"version":[\s\S]*?)'\)/g)]
@@ -33,8 +42,26 @@ try {
       throw new Error('Unexpected official Code manifest schema or source');
     }
     const msixAutomaticCodeUpdatesDisabled = source.includes('[CCD-autoupdate] Disabled: MSIX install');
-    const desktopUpdatePolicySupported = source.includes('flatKey:"disableAutoUpdates"');
-    // Desktop 5.x permits Code updates in online MSIX installs. Its polling
+    // Desktop 18.x splits the managed config schema (flatKey:"disableAutoUpdates")
+    // into a sibling build chunk (managedConfigSchemas.js) required by the main chunk.
+    // Accept the schema only from the manifest chunk itself or a sibling .js chunk
+    // explicitly loaded by it via relative require("./...").
+    let desktopUpdatePolicyChunk = source.includes('flatKey:"disableAutoUpdates"') ? name : null;
+    if (!desktopUpdatePolicyChunk) {
+      const requiredSiblings = [...new Set(
+        [...source.matchAll(/require\(\s*["']\.\/([^"'/\\]+\.js)["']\s*\)/g)].map(match => match[1])
+      )];
+      requiredSiblings.sort((a, b) => (a === 'managedConfigSchemas.js' ? -1 : b === 'managedConfigSchemas.js' ? 1 : 0));
+      for (const sibling of requiredSiblings) {
+        const siblingLoaded = readBuildJs(sibling);
+        if (siblingLoaded && siblingLoaded.source.includes('flatKey:"disableAutoUpdates"')) {
+          desktopUpdatePolicyChunk = sibling;
+          break;
+        }
+      }
+    }
+    const desktopUpdatePolicySupported = Boolean(desktopUpdatePolicyChunk);
+    // Desktop 5.x+ permits Code updates in online MSIX installs. Its polling
     // callback returns before checking/downloading when the existing managed
     // disableAutoUpdates policy is enabled. Recognize that guard, not just its
     // log message (the offline/preseeded-MSIX message alone is insufficient).
@@ -48,6 +75,7 @@ try {
       platform: manifest.manifest.platforms['win32-x64'],
       sourceChunk: name,
       sourceChunkSha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+      desktopUpdatePolicyChunk,
       msixAutomaticCodeUpdatesDisabled,
       desktopUpdatePolicySupported,
       codeAutomaticUpdatesControlled: msixAutomaticCodeUpdatesDisabled || enterpriseCodePolicySupported,

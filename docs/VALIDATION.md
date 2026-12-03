@@ -1,5 +1,13 @@
 ﻿# 验证记录与边界
 
+## v1.10.1 Desktop 18.x 分块策略元数据兼容（2026-12-03）
+
+- 根因：官方 Desktop `18.19841.1`（配套 Code `2.1.334`）将托管配置架构定义 `flatKey:"disableAutoUpdates"` 从主构建块 `index.chunk-*.js` 拆分至同目录 `managedConfigSchemas.js`，由主构建块通过 `require("./managedConfigSchemas.js")` 显式加载；Desktop 更新器与 `[CCD-autoupdate]` 轮询守卫均仍检查 `autoUpdate.disabled` 并在策略启用时提前返回，Windows 注册表策略路径（`HKCU/HKLM\SOFTWARE\Policies\Claude`）与 Code 缓存布局保持不变。旧 `Read-DesktopCodeManifest.cjs` 仅在主构建块内搜索 `flatKey:"disableAutoUpdates"`，导致 `desktopUpdatePolicySupported` 与 `codeAutomaticUpdatesControlled` 误报为 `false`，进而使下载后核验失败并禁用“安装并维护”。
+- 修复：`Read-DesktopCodeManifest.cjs` 保留对主块内联架构的兼容，并在未内联时仅检查主块通过相对 `require("./<sibling>.js")` 显式加载的同目录已打包 `.js` 块（优先核对 `managedConfigSchemas.js`），新增 `desktopUpdatePolicyChunk` 审计字段；未引用块、unpacked 块、路径穿越及缺少 `[CCD-autoupdate]` 企业策略提前返回守卫仍严格拒绝。
+- 隔离回归：110 项元数据及三消费入口检查（含 6 组 split-schema 正/反例）、94 项更新流程、60 项 PowerShell + 10 项 C# 维护、79 项更新窗口、13 项版本窗口、27 项迭代版本夹具、JS 语法检查及候选/安装 EXE 各 26 项 PS/C# 健康契约全部通过。
+- 现场核验：保留的 318,658,467 字节官方 Desktop `18.19841.1.0` MSIX 的 Anthropic 签名、包身份、x64 架构、版本及分块策略元数据通过；配套 Code `2.1.334` 压缩校验值、解压后签名及本地缓存通过；原下载记录已恢复为 `Ready`（无需重新下载）。
+- 入口部署与连续性：第 37 次源码迭代，仅热替换 `runtime/ClaudeProGuard.exe`（x64 `1.10.1.0`），窗口标题/页头/页脚均为 `v1.10.1`、“安装并维护”按钮已启用且守护健康。专用代理、共享代理、守护宿主/worker PID 与启动时间、RunId 及 12 个受保护文件哈希全部保持不变。实际 Desktop 18.x 升级安装、升级后新 Code 会话及长期运行未在本轮执行，由用户点击“安装并维护”自行触发。原始证据仅保存在本机 `private/desktop-18-policy-fix-20261203`。
+
 ## v1.4.8 公开源码同步存档（2026-11-11）
 
 - 第 20 次迭代：同步 v1.4.6 哈希读取优化及 v1.4.7 Desktop 5.x 更新兼容修复，公开副本在 5 个文件共 6 处使用标准 Python 默认安装路径。部署与公开源码分别登记精确指纹；此前 19 条迭代原文与首次公开快照保持。

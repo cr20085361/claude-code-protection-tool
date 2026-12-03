@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.10.0",
-  "completed_iterations": 36,
+  "current_version": "v1.10.1",
+  "completed_iterations": 37,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1181,6 +1181,21 @@
         "algorithm": "sha256",
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "f787cf53c83b3948ed299535a4ccf47de78ceaf404e76b931fa1617f9192bd9e",
+        "file_count": 86
+      }
+    },
+    {
+      "id": "ea8fd444-688d-4de4-b039-3f25b566e67c",
+      "from_version": "v1.10.0",
+      "to_version": "v1.10.1",
+      "level": "patch",
+      "summary": "修复 Desktop 18.x 将 disableAutoUpdates 托管策略架构拆分至 managedConfigSchemas.js 导致的核验误拒与“安装并维护”禁用问题",
+      "verification": "元数据及三消费入口 110 项（含 split-schema 正反例）、更新流程 94 项、维护 60 PS + 10 C#、更新窗口 79 项、版本窗口 13 项、版本台账夹具 27 项、候选与安装 EXE 健康契约各 26 项 PS/C# 及 JS 语法检查通过；现场 318658467 字节 Desktop 18.19841.1.0 官方包签名/身份/策略及配套 Code 2.1.334 缓存核验通过并恢复 Ready；已安装入口 EXE 1.10.1.0 渲染窗口标题/页头/页脚均为 v1.10.1 且“安装并维护”已启用；仅替换入口，专用/共享代理、守护宿主/worker、RunId 及 12 个受保护文件哈希不变。实际客户端升级安装及升级后会话未执行。",
+      "recorded_at": "2026-12-03T11:09:30+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "ecbf05d14653d54998a79bd2bdcb016ab21db321922976c3d7ccdcac6194b09c",
         "file_count": 86
       }
     }

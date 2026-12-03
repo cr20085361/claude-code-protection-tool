@@ -4,9 +4,23 @@ $scratch=Join-Path ([IO.Path]::GetTempPath()) ('ClaudeCodeManifestTests-'+[guid]
 $null=New-Item -ItemType Directory -Path $scratch
 $checks=[Collections.Generic.List[string]]::new()
 function Require([bool]$Ok,[string]$Name){if(-not $Ok){throw ('Manifest fixture failed: '+$Name)};$checks.Add($Name)}
-function New-FixtureArchive([string]$Source){
-    $payload=[Text.Encoding]::UTF8.GetBytes($Source)
-    $tree=@{files=@{'.vite'=@{files=@{build=@{files=@{'index-fixture.js'=@{size=$payload.Length;offset='0'}}}}}}}
+function New-FixtureArchive([string]$Source,[hashtable]$ExtraFiles=@{},[string[]]$UnpackedFiles=@()){
+    $entries=[ordered]@{}
+    $blobs=[Collections.Generic.List[byte[]]]::new()
+    $cursor=0L
+    $allFiles=[ordered]@{'index-fixture.js'=$Source}
+    foreach($k in @($ExtraFiles.Keys|Sort-Object)){$allFiles[$k]=$ExtraFiles[$k]}
+    foreach($pair in $allFiles.GetEnumerator()){
+        $bytes=[Text.Encoding]::UTF8.GetBytes([string]$pair.Value)
+        if($pair.Key -in $UnpackedFiles){
+            $entries[$pair.Key]=@{size=$bytes.Length;unpacked=$true}
+        }else{
+            $entries[$pair.Key]=@{size=$bytes.Length;offset=[string]$cursor}
+            $blobs.Add($bytes)
+            $cursor+=$bytes.Length
+        }
+    }
+    $tree=@{files=@{'.vite'=@{files=@{build=@{files=$entries}}}}}
     $json=[Text.Encoding]::UTF8.GetBytes(($tree|ConvertTo-Json -Depth 12 -Compress))
     $header=[byte[]]::new(16)
     [BitConverter]::GetBytes([uint32]4).CopyTo($header,0)
@@ -15,7 +29,7 @@ function New-FixtureArchive([string]$Source){
     [BitConverter]::GetBytes([uint32]$json.Length).CopyTo($header,12)
     $path=Join-Path $scratch ([guid]::NewGuid().ToString('N')+'.asar')
     $stream=[IO.File]::Create($path)
-    try{$stream.Write($header);$stream.Write($json);$stream.Write($payload)}finally{$stream.Dispose()}
+    try{$stream.Write($header);$stream.Write($json);foreach($b in $blobs){$stream.Write($b)}}finally{$stream.Dispose()}
     $path
 }
 # Preserve vendor JSON's leading version field, as required by the real reader.
@@ -35,12 +49,16 @@ foreach($name in @('Update-ClaudeGuard.ps1','Prepare-ClaudeCode.ps1')){
     Require ($errors.Count -eq 0 -and $ifs.Count -eq 1) ($name+'-validation-located')
     $gates[$name]=[scriptblock]::Create($ifs[0].Extent.Text)
 }
-function Test-PolicyCase([string]$Name,[string]$Source,[bool]$Accepted,[string]$Mode){
-    $archive=New-FixtureArchive ($data+$Source)
+function Test-PolicyCase([string]$Name,[string]$Source,[bool]$Accepted,[string]$Mode,[hashtable]$ExtraFiles=@{},[string[]]$UnpackedFiles=@(),[object]$ExpectedPolicyChunk=$null){
+    $archive=New-FixtureArchive ($data+$Source) $ExtraFiles $UnpackedFiles
     $raw=& node (Join-Path $PSScriptRoot 'Read-DesktopCodeManifest.cjs') $archive 2>$null
     Require ($LASTEXITCODE -eq 0) ($Name+'-metadata-read-without-execution')
     $m=$raw|ConvertFrom-Json
     Require ($m.codeAutoUpdateControl -ceq $Mode) ($Name+'-control-mode')
+    if($PSBoundParameters.ContainsKey('ExpectedPolicyChunk')){
+        $actualChunk=if($null -eq $m.desktopUpdatePolicyChunk){''}else{[string]$m.desktopUpdatePolicyChunk}
+        Require ($actualChunk -ceq [string]$ExpectedPolicyChunk) ($Name+'-policy-chunk')
+    }
     $allowed=$true
     try{$null=Read-ClaudeDesktopUpdateEngine $PSScriptRoot $archive}catch{$allowed=$false}
     Require ($allowed -eq $Accepted) ($Name+'-download-gate')
@@ -51,10 +69,16 @@ function Test-PolicyCase([string]$Name,[string]$Source,[bool]$Accepted,[string]$
     if($Mode -eq 'enterprise-policy'){Require (-not $m.msixAutomaticCodeUpdatesDisabled) ($Name+'-does-not-claim-all-msix-updates-disabled')}
 }
 try{
-    Test-PolicyCase 'legacy-msix' ($policy+$legacy) $true 'msix-disabled'
-    Test-PolicyCase 'online-msix-policy' ($policy+$offline+$modern) $true 'enterprise-policy'
+    Test-PolicyCase 'legacy-msix' ($policy+$legacy) $true 'msix-disabled' -ExpectedPolicyChunk 'index-fixture.js'
+    Test-PolicyCase 'online-msix-policy' ($policy+$offline+$modern) $true 'enterprise-policy' -ExpectedPolicyChunk 'index-fixture.js'
     Test-PolicyCase 'renamed-identifiers' ($policy+$modern.Replace('policy()','a$()').Replace('once','b$').Replace('log.info','c$.info')) $true 'enterprise-policy'
     Test-PolicyCase 'formatted-guard' ($policy+$modern.Replace('){',") {`n").Replace(';',";`n")) $true 'enterprise-policy'
+    Test-PolicyCase 'split-schema-required' ('const {values}=require("./managedConfigSchemas.js");'+$offline+$modern) $true 'enterprise-policy' -ExtraFiles @{'managedConfigSchemas.js'=$policy} -ExpectedPolicyChunk 'managedConfigSchemas.js'
+    Test-PolicyCase 'split-schema-single-quoted' ("const {values}=require('./managedConfigSchemas.js');"+$modern) $true 'enterprise-policy' -ExtraFiles @{'managedConfigSchemas.js'=$policy} -ExpectedPolicyChunk 'managedConfigSchemas.js'
+    Test-PolicyCase 'split-schema-unreferenced' ($offline+$modern) $false 'unverified' -ExtraFiles @{'managedConfigSchemas.js'=$policy} -ExpectedPolicyChunk ''
+    Test-PolicyCase 'split-schema-unpacked' ('const {values}=require("./managedConfigSchemas.js");'+$modern) $false 'unverified' -ExtraFiles @{'managedConfigSchemas.js'=$policy} -UnpackedFiles @('managedConfigSchemas.js') -ExpectedPolicyChunk ''
+    Test-PolicyCase 'split-schema-missing-guard' ('const {values}=require("./managedConfigSchemas.js");'+$offline) $false 'unverified' -ExtraFiles @{'managedConfigSchemas.js'=$policy} -ExpectedPolicyChunk 'managedConfigSchemas.js'
+    Test-PolicyCase 'split-schema-traversal-refused' ('const {values}=require("./../managedConfigSchemas.js");'+$modern) $false 'unverified' -ExtraFiles @{'managedConfigSchemas.js'=$policy} -ExpectedPolicyChunk ''
     Test-PolicyCase 'offline-marker-only' ($policy+$offline) $false 'unverified'
     Test-PolicyCase 'enterprise-log-only' ($policy+'log.info("[CCD-autoupdate] Disabled by enterprise policy");') $false 'unverified'
     Test-PolicyCase 'missing-policy-return' ($policy+$modern.Replace(';return}if(await',';}if(await')) $false 'unverified'
