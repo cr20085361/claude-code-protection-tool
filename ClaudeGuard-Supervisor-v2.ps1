@@ -47,6 +47,7 @@ $restartTimes=[Collections.Generic.List[datetime]]::new()
 $deployment=$null
 $status='Starting'
 $reason=$null
+$lastFailureReason=$null
 $proxyPid=$null
 $phase='Starting'
 $phaseStarted=[datetime]::UtcNow.ToString('o')
@@ -73,7 +74,7 @@ function Set-SupervisorPhase([string]$Name) {
     $checkNow=[datetime]::UtcNow
     $validSafety=$lastSafetyCheck -and ($checkNow-([datetime]$lastSafetyCheck).ToUniversalTime()).TotalSeconds -ge 0 -and ($checkNow-([datetime]$lastSafetyCheck).ToUniversalTime()).TotalSeconds -le 120
     $validEgress=$lastEgressCheck -and ($checkNow-([datetime]$lastEgressCheck).ToUniversalTime()).TotalSeconds -ge 0 -and ($checkNow-([datetime]$lastEgressCheck).ToUniversalTime()).TotalSeconds -le 120
-    $script:status=if(-not $failures -and $validSafety -and $validEgress -and $lastEgress){if($lastEgress.ProbeDegraded){'ProbeDegraded'}else{'Healthy'}}else{'Checking'}
+    $script:status=if(-not $failures -and $validSafety -and $validEgress -and $lastEgress){if($lastEgress.ProbeDegraded){'ProbeDegraded'}else{'Healthy'}}elseif($failures -gt 0 -and $Name -ne 'Egress'){'UpstreamUnavailable'}else{'Checking'}
     Write-SupervisorEvent 'PhaseStarted' @{Phase=$Name;PhaseStarted=$phaseStarted}
     Write-SupervisorHealth
 }
@@ -128,7 +129,7 @@ try {
     while($true) {
         $now=[datetime]::UtcNow
         if([Math]::Abs(($now-$lastTick).TotalSeconds) -gt 60){Write-SupervisorEvent 'ResumeOrClockGap' @{GapSeconds=[Math]::Round(($now-$lastTick).TotalSeconds,1)};if(-not $failures){$nextProbe=[datetime]::MinValue};$nextSafetyCheck=[datetime]::MinValue}
-        $status='Checking';$reason=$null;$proxyPid=$null
+        $status='Checking';$reason=if($failures -gt 0){$lastFailureReason}else{$null};$proxyPid=$null
         try {
             # 有效维护先于任何部署哈希检查或代理操作，以便受控替换组件。
             $maintenance=Get-GuardPath 'private\maintenance.json'
@@ -189,27 +190,26 @@ try {
                     $egress=Test-GuardEgress
                     $lastEgress=$egress;$lastEgressCheck=[datetime]::UtcNow.ToString('o')
                     Write-SupervisorEvent 'EgressVerified' @{Completed=$lastEgressCheck;VerifiedProbeCount=$egress.VerifiedProbeCount;ProbeDegraded=$egress.ProbeDegraded}
-                    $failures=0;$nextProbe=([datetime]$lastEgressCheck).ToUniversalTime().AddSeconds(60);Save-SupervisorRecovery
+                    $failures=0;$lastFailureReason=$null;$nextProbe=([datetime]$lastEgressCheck).ToUniversalTime().AddSeconds(60);Save-SupervisorRecovery
                     Write-GuardJson (Get-GuardPath 'private\last-good-egress.json') $egress
                     Complete-SupervisorPhase
                 }catch{
                     if($_.Exception.Message -match 'Fixed egress mismatch'){throw}
-                    $failures++;$reason=$_.Exception.Message
+                    $failures++;$reason=$_.Exception.Message;$lastFailureReason=$reason
                     $targets=@($deployment.Desktop.Path)+@($deployment.CodePaths)
                     $liveProtected=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue|Where-Object {$_.ExecutablePath -in $targets})
                     if($failures -eq 1 -and $liveProtected.Count -gt 0){
-                        $nextProbe=[datetime]::UtcNow.AddSeconds(10)
+                        $nextProbe=[datetime]::UtcNow.AddSeconds(15)
                     }else{
                         $nextProbe=[datetime]::UtcNow.AddSeconds([Math]::Min(300,30*[Math]::Pow(2,[Math]::Min(4,$failures-1))))
                     }
                     Save-SupervisorRecovery
-                    Write-SupervisorEvent 'EgressFailed' @{Completed=[datetime]::UtcNow.ToString('o');ConsecutiveFailures=$failures;Reason=$reason}
-                    if($failures -ge 2 -and $liveProtected.Count -gt 0){
-                        $null=Stop-SupervisorActiveSessions 'UpstreamUnavailable' $reason
-                    }
+                    # 上游临时不可达时本地防火墙、固定代理策略与无直连配置仍完整生效，保留正在工作的 Claude 会话；
+                    # 仅在出口漂移、运行违规、规则/策略篡改、未核准升级或绑定网卡/代理退避异常时才终止受保护会话。
+                    Write-SupervisorEvent 'EgressFailed' @{Completed=[datetime]::UtcNow.ToString('o');ConsecutiveFailures=$failures;Reason=$reason;ActiveProtectedCount=$liveProtected.Count;SessionPreserved=($liveProtected.Count -gt 0)}
                     if($failures -eq 3){
                         Stop-GuardProxy
-                        Write-SupervisorEvent 'ProxyRefreshRequested' @{Reason='three-consecutive-egress-failures'}
+                        Write-SupervisorEvent 'ProxyRefreshRequested' @{Reason='three-consecutive-egress-failures';SessionPreserved=($liveProtected.Count -gt 0)}
                     }
                 }
             }
@@ -221,6 +221,7 @@ try {
             $freshSafety=$lastSafetyCheck -and $safetyAge -ge 0 -and $safetyAge -le 120
             $freshEgress=$lastEgressCheck -and $egressAge -ge 0 -and $egressAge -le 120
             $status=if($failures){'UpstreamUnavailable'}elseif(-not $freshSafety -or -not $freshEgress){'Checking'}elseif($lastEgress.ProbeDegraded){'ProbeDegraded'}else{'Healthy'}
+            if($failures -and -not $reason){$reason=$lastFailureReason}
             if($current.Hash -ne $deployment.Desktop.Hash -or $current.Path -ne $deployment.Desktop.Path){
                 $status='UpgradeRequired';$reason='Claude 已更新，需迁移防护后使用'
                 $null=Stop-SupervisorActiveSessions 'UpgradeRequired' $reason

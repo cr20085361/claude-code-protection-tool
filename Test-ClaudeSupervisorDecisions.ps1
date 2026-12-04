@@ -176,9 +176,9 @@ if($Scenario -eq 'existing-proxy-during-restart-backoff'){Write-GuardJson (Get-G
             }
             'residual-pending-marker-cleaned' {$health.Status -eq 'Healthy' -and -not $pending -and -not $held -and $counts.StoppedProxy -eq 0}
             'tls-disabled' {$health.Status -eq 'SafetyHold' -and $held -and $counts.StoppedProxy -eq 1 -and $counts.StoppedSessions -eq 1}
-            'active-code-first-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedSessions -eq 0 -and $counts.StoppedProxy -eq 0 -and -not $held -and $health.ConsecutiveFailures -eq 1 -and (([datetime]$health.NextProbe).ToUniversalTime()-[datetime]::UtcNow).TotalSeconds -le 15}
-            'active-code-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedSessions -eq 1 -and $counts.StoppedProxy -eq 0 -and -not $held -and $health.ConsecutiveFailures -eq 2 -and 'ProtectedSessionStopped' -in $eventKinds}
-            'active-code-third-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedSessions -eq 1 -and $counts.StoppedProxy -eq 1 -and -not $held -and $health.ConsecutiveFailures -eq 3}
+            'active-code-first-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedSessions -eq 0 -and $counts.StoppedProxy -eq 0 -and -not $held -and $health.ConsecutiveFailures -eq 1 -and (([datetime]$health.NextProbe).ToUniversalTime()-[datetime]::UtcNow).TotalSeconds -le 20}
+            'active-code-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedSessions -eq 0 -and $counts.StoppedProxy -eq 0 -and -not $held -and $health.ConsecutiveFailures -eq 2 -and 'ProtectedSessionStopped' -notin $eventKinds}
+            'active-code-third-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedSessions -eq 0 -and $counts.StoppedProxy -eq 1 -and -not $held -and $health.ConsecutiveFailures -eq 3 -and 'ProtectedSessionStopped' -notin $eventKinds -and 'ProxyRefreshRequested' -in $eventKinds}
             'idle-probe-failure' {$health.Status -eq 'UpstreamUnavailable' -and $counts.StoppedProxy -eq 1 -and $counts.StoppedSessions -eq 0 -and -not $held -and $health.ConsecutiveFailures -eq 3}
             'interface-unavailable-active-session' {$health.Status -eq 'InterfaceUnavailable' -and -not $held -and $counts.StoppedSessions -eq 1 -and 'ProtectedSessionStopped' -in $eventKinds}
             'existing-safety-hold' {$health.Status -eq 'SafetyHold' -and $held -and $counts.StoppedProxy -eq 0}

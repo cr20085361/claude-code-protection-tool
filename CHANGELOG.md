@@ -1,6 +1,13 @@
 # 更新记录
 
-当前版本 **v1.10.1 · 第 37 次源码迭代**。
+当前版本 **v1.10.2 · 第 38 次源码迭代**。
+
+## v1.10.2 (2026-12-04)
+
+修复单节点 Xray `observatory` 30 秒自黑洞与后台守护 `UpstreamUnavailable` 连续 2 次失败终止叠加导致正在工作的 Claude 突然退出的根因问题：
+
+- **消除单核准节点 Xray `observatory + block` 30 秒自黑洞**（`ClaudeGuard.psm1`、`Test-ClaudeNodePool.ps1`）：旧版 `New-GuardXrayNodePool` 在仅配置 1 条核准节点（`node-0`）时仍挂载每 30 秒探测 `gstatic.com/generate_204` 的 `observatory` 与 `fallbackTag="block"` 负载均衡；单次探测瞬时抖动即导致 `node-0` 被整轮拉黑 30 秒（全部请求命中 `[local -> block]` 返回 `curl exit=35`）。修复后单节点配置直接闭环路由 `tcp,udp -> node-0`（仍阻断 `::/0`、绑定专用网卡且无任何 `freedom`/直连出站），`Assert-GuardXrayNodePool` 兼容旧单节点负载均衡配置并继续严格校验多节点池 `approved-nodes + block` 不变量（多节点 `probeInterval` 收敛至 `15s`）。
+- **上游瞬时不可达不再误杀活跃 Claude 会话并吸收微抖动**（`ClaudeGuard-Supervisor-v2.ps1`、`ClaudeGuard.psm1`、`Test-ClaudeSupervisorDecisions.ps1`）：当 Windows 防火墙出站/共享代理阻断规则、固定代理策略、闭环代理配置与运行时安全检查均完整生效时，`UpstreamUnavailable` 不存在直连或 IP 泄露路径；移除 `UpstreamUnavailable` 下对活跃 Claude Desktop / 本地 Code 的强制终止（保持新建启动门禁阻断，并在第 3 次连续失败时自动刷新专用代理 `ProxyRefreshRequested`），同时消除退避等待期间 5 秒周期 `Checking <-> UpstreamUnavailable` 状态抖动与原因丢失；`Test-GuardEgress` 仅在双探针均网络失败时增加一次 1.5 秒复测（`Fixed egress mismatch` 仍零重试立即进入 `SafetyHold` 并终止受保护会话）。
 
 ## v1.10.1 (2026-12-03)
 

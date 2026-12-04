@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.10.1",
-  "completed_iterations": 37,
+  "current_version": "v1.10.2",
+  "completed_iterations": 38,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1196,6 +1196,21 @@
         "algorithm": "sha256",
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "ecbf05d14653d54998a79bd2bdcb016ab21db321922976c3d7ccdcac6194b09c",
+        "file_count": 86
+      }
+    },
+    {
+      "id": "cda6a4a8-47f7-4b3e-9175-0c9306a3a3d3",
+      "from_version": "v1.10.1",
+      "to_version": "v1.10.2",
+      "level": "patch",
+      "summary": "消除单节点 Xray observatory 30 秒自黑洞，并改为上游瞬时不可达时保留活跃 Claude 会话而不误杀",
+      "verification": "Test-ClaudeNodePool.ps1 17 项（含单节点无 observatory 闭环路由、旧单节点负载均衡兼容、直连/非 node-0 拒绝反例）、Test-ClaudeSupervisorDecisions.ps1 全部 48 项（含连续 1/2/3 次上游探针失败保留活跃会话、第 3 次自动刷新代理、出口漂移/运行违规/TLS 禁用/网卡不可用仍即时终止）、Test-ClaudeNetworkEnv.ps1 13 项、候选与部署 EXE 版本一致性与健康契约检查通过；现场重建单节点 proxy.json（移除 observatory 黑洞）并恢复守护 Healthy 与双探针固定出口核验。",
+      "recorded_at": "2026-12-04T22:58:24+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "5e615e54ce59326f4b39e11d6ea31094226b450d67f4fe5a529f3fc61f64441a",
         "file_count": 86
       }
     }

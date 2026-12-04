@@ -11,6 +11,25 @@ $pool=New-GuardXrayNodePool $nodes $state.InterfaceName
 # Normalize as it will be read from disk, including strict property access.
 $pool=$pool|ConvertTo-Json -Depth 40|ConvertFrom-Json
 Check 'approved-pool-and-closed-fallback' {Assert-GuardXrayNodePool $pool $state;if($pool.routing.balancers[0].fallbackTag -ne 'block'){throw 'Open fallback'}}
+$singleState=[pscustomobject]@{ProxyEngine='xray';ExpectedIp='203.0.113.1';ExpectedIps=@('203.0.113.1');InterfaceName='FixtureNIC'}
+$singlePool=(New-GuardXrayNodePool @($nodes[0]) $singleState.InterfaceName)|ConvertTo-Json -Depth 40|ConvertFrom-Json
+Check 'single-node-direct-closed-without-observatory' {
+    Assert-GuardXrayNodePool $singlePool $singleState
+    if($singlePool.PSObject.Properties['observatory']){throw 'Single-node config should not mount observatory blackhole.'}
+    if($singlePool.routing.rules[1].outboundTag -ne 'node-0'){throw 'Single-node config should route directly to node-0.'}
+}
+Check 'single-node-legacy-balancer-accepted' {
+    $legacy=[pscustomobject]@{
+        log=@{loglevel='warning'}
+        inbounds=$singlePool.inbounds
+        outbounds=$singlePool.outbounds
+        observatory=@{subjectSelector=@('node-');probeUrl='https://www.gstatic.com/generate_204';probeInterval='30s';enableConcurrency=$true}
+        routing=@{domainStrategy='AsIs';rules=@(@{type='field';ip=@('::/0');outboundTag='block'},@{type='field';network='tcp,udp';balancerTag='approved-nodes'});balancers=@(@{tag='approved-nodes';selector=@('node-');fallbackTag='block';strategy=@{type='leastPing'}})}
+    }|ConvertTo-Json -Depth 40|ConvertFrom-Json
+    Assert-GuardXrayNodePool $legacy $singleState
+}
+Check 'single-node-direct-freedom-rejected' {$bad=$singlePool|ConvertTo-Json -Depth 40|ConvertFrom-Json;$bad.outbounds[-1].protocol='freedom';Refuse {Assert-GuardXrayNodePool $bad $singleState}}
+Check 'single-node-unexpected-route-rejected' {$bad=$singlePool|ConvertTo-Json -Depth 40|ConvertFrom-Json;$bad.routing.rules[1].outboundTag='direct';Refuse {Assert-GuardXrayNodePool $bad $singleState}}
 Check 'legacy-single-egress' {if(@(Get-GuardExpectedIps ([pscustomobject]@{ExpectedIp='203.0.113.1'})).Count -ne 1){throw 'Legacy failed'}}
 Check 'empty-egress-list-rejected' {Refuse {Get-GuardExpectedIps ([pscustomobject]@{ExpectedIps=@()})}}
 Check 'unapproved-node-rejected' {$p=$pool|ConvertTo-Json -Depth 40|ConvertFrom-Json;$p.outbounds[0].settings.address='203.0.113.99';Refuse {Assert-GuardXrayNodePool $p $state}}

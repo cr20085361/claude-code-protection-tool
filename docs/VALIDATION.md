@@ -1,5 +1,12 @@
 ﻿# 验证记录与边界
 
+## v1.10.2 消除单节点自黑洞与上游瞬时不可达保留活跃会话（2026-12-04）
+
+- 根因：单核准节点部署下，`New-GuardXrayNodePool` 仍为唯一节点 `node-0` 挂载了每 30 秒探测 `gstatic.com/generate_204` 的 `observatory` 与 `fallbackTag="block"` 负载均衡；单次探测瞬时抖动即导致 `node-0` 被整轮拉黑 30 秒（所有请求命中 `[local -> block]` 返回 `curl exit=35`）。与此同时，`ClaudeGuard-Supervisor-v2.ps1` 在首次出口探测失败后 10 秒内快速复测，必然再次落入同一 30 秒黑洞窗口，并在连续第 2 次 `UpstreamUnavailable` 时直接调用 `Stop-SupervisorActiveSessions` 强杀正在工作的 Claude Desktop 与本地 Code，即使本地防火墙、固定代理策略、闭环代理配置与运行安全均完整生效且无任何直连/泄露路径。
+- 修复：`New-GuardXrayNodePool` 在单核准节点场景下取消 `observatory + block` 负载均衡，直接闭环路由 `tcp,udp -> node-0`（保留 `::/0 -> block` IPv6 拒绝、专用网卡绑定、`UseIPv4` 且无任何 `freedom`/直连出站），多节点池保留 `approved-nodes + block` 闭环策略并将 `probeInterval` 收敛至 `15s`；`Assert-GuardXrayNodePool` 兼容旧单节点负载均衡配置并继续拒绝越界出站与非 `node-0` 路由；`Test-GuardEgress` 仅在双探针均网络失败时增加一次 1.5 秒复测（`Fixed egress mismatch` 仍零重试即时阻断）；`ClaudeGuard-Supervisor-v2.ps1` 移除 `UpstreamUnavailable` 下对活跃会话的强制终止（保留新建启动阻断，连续第 3 次失败自动触发 `ProxyRefreshRequested` 刷新专用代理，并消除退避期间 5 秒 `Checking <-> UpstreamUnavailable` 状态抖动），固定出口漂移、运行违规、TLS 禁用、规则/策略篡改、未核准升级、绑定网卡断开与代理退避仍保持原强度即时终止。
+- 隔离回归：`Test-ClaudeNodePool.ps1` 17 项、`Test-ClaudeSupervisorDecisions.ps1` 48 项、`Test-ClaudeNetworkEnv.ps1` 13 项、`Test-ClaudeIterationVersion.ps1`（含基线与实际 EXE）、候选及已部署 EXE 的 `Test-ClaudeSupervisorHealth.ps1` 各 26 项 PS/C# 及 `Test-ClaudeVersionWindow.ps1` 13 项原生窗口检查全部通过。
+- 现场核验与部署：第 38 次源码迭代，重建本机单节点 `private/proxy.json` 并通过 `xray -test` 与 `Assert-GuardXrayNodePool` 校验，原子更新 `deployment.json` 受保护哈希与 `runtime/ClaudeProGuard.exe`（x64 `1.10.2.0`），守护重启后恢复 `Healthy` 且双探针固定出口均验证通过；共享代理进程全程保持连续运行未受影响。原始部署备份与基线仅保存在本机 `private/`，不随公开源码发布。
+
 ## v1.10.1 Desktop 18.x 分块策略元数据兼容（2026-12-03）
 
 - 根因：官方 Desktop `18.19841.1`（配套 Code `2.1.334`）将托管配置架构定义 `flatKey:"disableAutoUpdates"` 从主构建块 `index.chunk-*.js` 拆分至同目录 `managedConfigSchemas.js`，由主构建块通过 `require("./managedConfigSchemas.js")` 显式加载；Desktop 更新器与 `[CCD-autoupdate]` 轮询守卫均仍检查 `autoUpdate.disabled` 并在策略启用时提前返回，Windows 注册表策略路径（`HKCU/HKLM\SOFTWARE\Policies\Claude`）与 Code 缓存布局保持不变。旧 `Read-DesktopCodeManifest.cjs` 仅在主构建块内搜索 `flatKey:"disableAutoUpdates"`，导致 `desktopUpdatePolicySupported` 与 `codeAutomaticUpdatesControlled` 误报为 `false`，进而使下载后核验失败并禁用“安装并维护”。

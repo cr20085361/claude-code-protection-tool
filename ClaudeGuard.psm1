@@ -84,11 +84,21 @@ function New-GuardXrayNodePool($Nodes,[string]$InterfaceName,[int]$Port=10818) {
         $tag='node-'+$i;$tags+=$tag
         $approved[$i]=[pscustomobject]@{tag=$tag;protocol='vless';settings=$n.settings;streamSettings=@{network='raw';security='reality';realitySettings=$n.streamSettings.realitySettings;sockopt=@{interface=$InterfaceName;domainStrategy='UseIPv4'}}}
     }
+    if($approved.Count -eq 1){
+        # 单核准节点不挂载 observatory+block 负载均衡，避免单次 gstatic 探测抖动触发整轮 30 秒自黑洞；
+        # 仍保持 IPv6 拒绝、专用网卡绑定且无直连/freedom 出站。
+        return [pscustomobject]@{
+            log=@{loglevel='warning'}
+            inbounds=@(@{tag='local';listen='127.0.0.1';port=$Port;protocol='mixed';settings=@{auth='noauth';udp=$false}})
+            outbounds=@($approved)+@(@{tag='block';protocol='blackhole'})
+            routing=@{domainStrategy='AsIs';rules=@(@{type='field';ip=@('::/0');outboundTag='block'},@{type='field';network='tcp,udp';outboundTag='node-0'})}
+        }
+    }
     [pscustomobject]@{
         log=@{loglevel='warning'}
         inbounds=@(@{tag='local';listen='127.0.0.1';port=$Port;protocol='mixed';settings=@{auth='noauth';udp=$false}})
         outbounds=@($approved)+@(@{tag='block';protocol='blackhole'})
-        observatory=@{subjectSelector=@('node-');probeUrl='https://www.gstatic.com/generate_204';probeInterval='30s';enableConcurrency=$true}
+        observatory=@{subjectSelector=@('node-');probeUrl='https://www.gstatic.com/generate_204';probeInterval='15s';enableConcurrency=$true}
         routing=@{domainStrategy='AsIs';rules=@(@{type='field';ip=@('::/0');outboundTag='block'},@{type='field';network='tcp,udp';balancerTag='approved-nodes'});balancers=@(@{tag='approved-nodes';selector=@('node-');fallbackTag='block';strategy=@{type='leastPing'}})}
     }
 }
@@ -100,7 +110,12 @@ function Assert-GuardXrayNodePool($Config,$State) {
     $canonical=New-GuardXrayNodePool $nodes $State.InterfaceName
     # Compare structural invariants independent of JSON property ordering; config hash covers every byte.
     if($Config.inbounds.Count -ne 1 -or $Config.inbounds[0].listen -ne '127.0.0.1' -or $Config.inbounds[0].port -ne 10818 -or $Config.inbounds[0].protocol -ne 'mixed' -or $Config.outbounds[-1].protocol -ne 'blackhole' -or $Config.outbounds[-1].tag -ne 'block'){throw 'Approved node pool listener or fallback changed.'}
-    if($Config.routing.domainStrategy -ne 'AsIs' -or $Config.routing.rules.Count -ne 2 -or $Config.routing.rules[0].ip[0] -ne '::/0' -or $Config.routing.rules[0].outboundTag -ne 'block' -or $Config.routing.rules[1].balancerTag -ne 'approved-nodes' -or $Config.routing.balancers.Count -ne 1 -or $Config.routing.balancers[0].fallbackTag -ne 'block' -or $Config.routing.balancers[0].strategy.type -ne 'leastPing'){throw 'Approved node pool routing changed.'}
+    if($Config.routing.domainStrategy -ne 'AsIs' -or $Config.routing.rules.Count -ne 2 -or $Config.routing.rules[0].ip[0] -ne '::/0' -or $Config.routing.rules[0].outboundTag -ne 'block'){throw 'Approved node pool routing changed.'}
+    $routeRule=$Config.routing.rules[1]
+    $hasBalancers=$Config.routing.PSObject.Properties['balancers'] -and @($Config.routing.balancers).Count -gt 0
+    $singleDirect=$nodes.Count -eq 1 -and $routeRule.PSObject.Properties['outboundTag'] -and $routeRule.outboundTag -eq 'node-0' -and -not $routeRule.PSObject.Properties['balancerTag'] -and -not $hasBalancers -and $routeRule.PSObject.Properties['network'] -and $routeRule.network -eq 'tcp,udp'
+    $pooledRoute=$routeRule.PSObject.Properties['balancerTag'] -and $routeRule.balancerTag -eq 'approved-nodes' -and -not $routeRule.PSObject.Properties['outboundTag'] -and $hasBalancers -and @($Config.routing.balancers).Count -eq 1 -and $Config.routing.balancers[0].fallbackTag -eq 'block' -and $Config.routing.balancers[0].strategy.type -eq 'leastPing'
+    if(-not ($singleDirect -or $pooledRoute)){throw 'Approved node pool routing changed.'}
     foreach($node in $nodes){if($node.streamSettings.sockopt.interface -ne $State.InterfaceName -or $node.streamSettings.sockopt.domainStrategy -ne 'UseIPv4'){throw 'Approved node pool interface changed.'}}
 }
 function Test-GuardLocalCodeAcceptance {
@@ -474,12 +489,18 @@ function Resolve-GuardEgressProbes($Cloudflare,$Ipify,[string[]]$ExpectedIp) {
 function Test-GuardEgress {
     Assert-GuardCore
     $d=Get-GuardState
-    $a=Invoke-GuardProbe 'https://www.cloudflare.com/cdn-cgi/trace'
-    $b=Invoke-GuardProbe 'https://api.ipify.org?format=json'
-    try {Resolve-GuardEgressProbes $a $b @(Get-GuardExpectedIps $d)}
-    catch {
-        if($_.Exception.Message -match '^Neutral egress probes failed'){throw ('Neutral egress probes failed; desktop startup refused. Cloudflare exit='+$a.ExitCode+'; Ipify exit='+$b.ExitCode+'.')}
-        throw
+    $expected=@(Get-GuardExpectedIps $d)
+    for($attempt=1;$attempt -le 2;$attempt++){
+        $a=Invoke-GuardProbe 'https://www.cloudflare.com/cdn-cgi/trace'
+        $b=Invoke-GuardProbe 'https://api.ipify.org?format=json'
+        try { return (Resolve-GuardEgressProbes $a $b $expected) }
+        catch {
+            if($_.Exception.Message -match '^Neutral egress probes failed'){
+                if($attempt -lt 2){ Start-Sleep -Milliseconds 1500; continue }
+                throw ('Neutral egress probes failed; desktop startup refused. Cloudflare exit='+$a.ExitCode+'; Ipify exit='+$b.ExitCode+'.')
+            }
+            throw
+        }
     }
 }
 function Test-GuardApiTransport {

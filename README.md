@@ -2,7 +2,9 @@
 
 面向 **Windows x64、Claude Desktop 及其本地 Code 会话**的桌面安全入口。项目提供专用代理、防火墙与执行门禁核验、后台守护、版本显示，以及官方 Desktop 和配套 Code 的受控更新。
 
-当前源码基线：**v1.10.1 · 第 37 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+当前源码基线：**v1.10.2 · 第 38 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+
+v1.10.2 修复专用代理单节点 `observatory` 30 秒自黑洞与守护过激终止叠加导致工作中的 Claude 意外退出的问题：`New-GuardXrayNodePool` 在单核准节点部署下取消 `gstatic.com` `observatory + block` 30 秒黑洞窗口并直接闭环路由至 `node-0`（保留 IPv6 拒绝、专用网卡绑定且无直连出站），多节点池保持 `approved-nodes` 闭环负载均衡并将探测间隔收敛至 15 秒；`Test-GuardEgress` 仅在双探针均网络失败时增加一次 1.5 秒短复测（出口 IP 漂移仍零重试即刻阻断）；`ClaudeGuard-Supervisor-v2.ps1` 在本地防火墙、策略与运行安全均完整生效的前提下，不再因瞬时 `UpstreamUnavailable` 终止运行中的 Claude 会话，并在连续第 3 次失败时自动刷新专用代理，出口漂移/运行违规/策略篡改/未核准升级/网卡断开仍即时拦截终止。
 
 v1.10.1 修复 Desktop 18.x（如 `18.19841.1`）将托管策略架构 `flatKey:"disableAutoUpdates"` 拆分至 `managedConfigSchemas.js` 后更新核验误报“尚未确认配套 Code 和 Desktop 的自动更新控制机制”导致“安装并维护”按钮禁用的问题：`Read-DesktopCodeManifest.cjs` 现同步核验主 chunk 通过相对 `require("./...")` 显式加载的同目录构建 chunk（优先检查 `managedConfigSchemas.js`），拒绝未引用、unpacked 或路径穿越文件，同时保持原有企业策略拦截守卫与签名/校验门禁不降级。
 
@@ -115,7 +117,9 @@ flowchart TD
   G --> F
   F --> H{"本轮核验结果"}
   H -->|"通过"| D
-  H -->|"连续 2 次出口不可达或网卡/代理异常"| I["保护性退出 Claude/Code（不锁定，恢复后可重开）"]
+  H -->|"上游瞬时不可达"| J["保留活跃会话并阻断新建启动，连续 3 次自动刷新代理"]
+  J --> F
+  H -->|"网卡断开、代理退避或未核准升级"| I["保护性退出 Claude 与 Code（不锁定，恢复后可重开）"]
   H -->|"出口漂移、环境违规或规则篡改"| E
 ```
 
@@ -128,6 +132,7 @@ flowchart LR
   E --> F["v1.9.1 Python 探测重试与失败诊断"]
   F --> G["v1.9.2 直接读取运行证据与备用解释器重试"]
   G --> H["v1.9.3 取证超时隔离专用网络并保留会话"]
-  H --> I["v1.10.0 Normal 调度与原生读取、断连保护性退出及维护记录消解"]
+  H --> I["v1.10.0 Normal 调度与原生读取及维护记录消解"]
   I --> J["v1.10.1 Desktop 18.x 分块策略元数据兼容"]
+  J --> K["v1.10.2 消除单节点自黑洞与上游抖动保留活跃会话"]
 ```
