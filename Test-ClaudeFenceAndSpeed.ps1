@@ -21,9 +21,16 @@ try {
     Require ($envMap['LANG'] -eq 'en_US.UTF-8' -and -not [string]::IsNullOrWhiteSpace($envMap['TZ']) -and $envMap['TZ'] -ne 'Asia/Shanghai') 'desktop-env-sets-non-cn-locale-and-timezone'
     Require ((Get-GuardTimezoneForCountry 'US') -eq 'America/Los_Angeles' -and (Get-GuardTimezoneForCountry 'JP') -eq 'Asia/Tokyo' -and (Get-GuardTimezoneForCountry 'GB') -eq 'Europe/London') 'country-timezone-mapping-works'
 
-    # 2. Start-GuardDesktop Chromium anti-leak flags
+    # 2. Start-GuardDesktop Chromium anti-leak flags & Claude Desktop forbidden switch guard
     $guardSrc=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ClaudeGuard.psm1') -Raw
-    Require ($guardSrc.Contains('--force-webrtc-ip-handling-policy=disable_non_proxied_udp') -and $guardSrc.Contains('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost') -and $guardSrc.Contains('--lang=en-US')) 'desktop-launch-includes-webrtc-dns-lang-hardening'
+    $ast=[Management.Automation.Language.Parser]::ParseInput($guardSrc,[ref]$null,[ref]$null)
+    $startFn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-GuardDesktop'},$true)
+    $startText=$startFn.Extent.Text
+    Require ($startText.Contains('--force-webrtc-ip-handling-policy=disable_non_proxied_udp') -and $startText.Contains('--disable-quic') -and $startText.Contains('--lang=en-US')) 'desktop-launch-includes-webrtc-quic-lang-hardening'
+    $forbiddenSwitches=@('--host-resolver-rules','--host-rules','--remote-debugging-port','--remote-debugging-pipe','--ignore-certificate-errors','--disable-web-security')
+    $hitForbidden=@($forbiddenSwitches | Where-Object { $startText.Contains($_) })
+    Require ($hitForbidden.Count -eq 0) 'desktop-launch-avoids-official-forbidden-network-override-switches'
+    Require ($guardSrc.Contains('Desktop exited before proxy connection could be verified')) 'desktop-network-check-fast-fails-on-early-exit'
 
     # 3. Auxiliary MSIX executable discovery excludes main Claude.exe and includes nested helpers
     $mainExe=Join-Path $scratch 'app\Claude.exe'

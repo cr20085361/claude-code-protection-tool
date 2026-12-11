@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.12.0",
-  "completed_iterations": 42,
+  "current_version": "v1.12.1",
+  "completed_iterations": 43,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1275,6 +1275,22 @@
         "algorithm": "sha256",
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "c0a63abf691f23826f941a08a9e455802c04134e19e6b377cb85f0edcdd63d14",
+        "file_count": 90
+      }
+    },
+    {
+      "id": "dcb0a717-3bfc-4d2d-acc5-1fbde88dd60f",
+      "from_version": "v1.12.0",
+      "to_version": "v1.12.1",
+      "level": "patch",
+      "summary": "移除被 Claude Desktop 19.x 官方黑名单拒启的 --host-resolver-rules 开关修复启动报“未能确认 Claude 使用专用连接”，并增加启动早退即时快败与 stderr 诊断透传",
+      "verification": "Test-ClaudeFenceAndSpeed.ps1（13 项，含官方禁用开关黑名单防回归与早退快败断言）、Test-ClaudeOldVersionCleanup.ps1（21 项）、Test-ClaudeFirewallBatch.ps1（17 项）、Test-ClaudeNodePool.ps1（18 项）、Test-ClaudeProxyTracking.ps1（26 项）及候选/已安装 EXE 1.12.1.0 版本门槛、原生版本窗口（13 项）与 PS/C# 健康契约（26 项）全部通过；本机完成受控迁移后实机启动 Claude Desktop 19.9903.0.0 全链路验证通过（ExpectedProxyObserved=true、RuntimeVerified=true、UnexpectedConnections=0、守护 Healthy、共享代理连续）。",
+      "recorded_at": "2026-12-11T16:31:32.5954276+08:00",
+      "completed_at": "2026-12-11T16:31:32.5954276+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "9df4215aafe59b3663189584fe2438240ce597e9a55bc9771342c27240248416",
         "file_count": 90
       }
     }

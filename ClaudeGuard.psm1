@@ -902,6 +902,18 @@ function Assert-GuardDesktopNetwork([int]$ProcessId,[datetime]$DeadlineUtc=[date
             Write-GuardJson (Get-GuardPath 'evidence\startup-network.json') $snapshot
             return
         }
+        $alive=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if(-not $alive -and $watch.Elapsed.TotalSeconds -ge 1){
+            $stderrPath=Get-GuardPath 'private\desktop.stderr.log'
+            $stderrHint=''
+            if(Test-Path -LiteralPath $stderrPath){
+                try{
+                    $firstLine=@(Get-Content -LiteralPath $stderrPath -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -First 1
+                    if($firstLine){$stderrHint=' ('+$firstLine.Trim()+')'}
+                }catch{}
+            }
+            throw ('Desktop exited before proxy connection could be verified'+$stderrHint+'.')
+        }
         Start-Sleep -Milliseconds 750
     } while($watch.Elapsed.TotalSeconds -lt 45 -and [datetime]::UtcNow -lt $DeadlineUtc)
     throw 'Actual Desktop proxy connection could not be verified; do not continue login.'
@@ -918,12 +930,14 @@ function Start-GuardDesktop([datetime]$DeadlineUtc=[datetime]::MaxValue) {
     # Process-only environment: do not modify global/user environment or the ordinary CLI.
     $environment=New-GuardDesktopEnvironment $d
     # Separate log files prevent a long-lived Desktop from keeping the launcher's JSON pipes open.
+    # 注意：Claude Desktop 19.x 明确拒绝 host-resolver-rules 等网络覆写调试参数；
+    # HTTP 代理（--proxy-server）已将域名解析托管至专用 Xray，叠加客户端内置 dnsPrefetchingEnabled=false
+    # 与全包 39 条防火墙规则已阻断所有非回环 UDP/TCP 出站，无需传递被官方拒启的开关。
     $arguments=@(
         ('--proxy-server='+$d.ProxyUrl),
         '--proxy-bypass-list=localhost;127.0.0.1;[::1]',
         '--disable-quic',
         '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost',
         '--lang=en-US'
     )
     $proc=Start-Process -FilePath $d.Desktop.Path -WorkingDirectory $script:Root -ArgumentList $arguments -Environment $environment -WindowStyle Normal -PassThru -RedirectStandardOutput (Get-GuardPath 'private\desktop.stdout.log') -RedirectStandardError (Get-GuardPath 'private\desktop.stderr.log')

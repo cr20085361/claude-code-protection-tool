@@ -1,5 +1,11 @@
 ﻿# 验证记录与边界
 
+## v1.12.1 移除官方拒启开关并恢复实机 Claude Desktop 启动验收（2026-12-11）
+
+- 根因：官方 Claude Desktop `19.9903.0.0`（`app.asar`）内置启动防篡改黑名单（含 `host-resolver-rules`、`host-rules`、`remote-debugging-port`、`ignore-certificate-errors`、`disable-web-security` 等），`v1.12.0` 新增的 `--host-resolver-rules` 命中后导致客户端打印 `Claude: refusing to start — a debugging or network-override switch is present on the command line.` 并以退出码 1 秒退，进而使 `Assert-GuardDesktopNetwork` 等待 45 秒超时并报 `DesktopProxyUnverified`（“未能确认 Claude 使用专用连接”）。并非代理冗余度不足。
+- 修复：从 `Start-GuardDesktop` 移除 `--host-resolver-rules`（保留 `--proxy-server`、`--proxy-bypass-list`、`--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--lang=en-US` 与进程级 `TZ`/`LANG`/遥测静默及全包 39 条防火墙阻断），`Assert-GuardDesktopNetwork` 增加主进程早退即时快败与 `stderr` 首行诊断透传，`Test-ClaudeFenceAndSpeed.ps1` 新增官方禁用开关黑名单防回归断言（13 项）。
+- 现场核验：第 43 次源码迭代，完成 `v1.12.1` 回归、EXE `1.12.1.0` 编译部署、本机受控迁移与**真实启动 Claude Desktop `19.9903.0.0` 全链路实测**（`ExpectedProxyObserved=true`、`RuntimeVerified=true`、`UnexpectedConnections=0`、守护持续 `Healthy`）。
+
 ## v1.12.0 运行围栏加固、百倍提速、深度空间瘦身与无感交互（2026-12-11）
 
 - 第 42 次源码迭代（衔接 `v1.10.3` 防火墙批量枚举与幂等回滚、`v1.10.4` 新版建规 StrictMode 数组解包根因修复与 `v1.11.0` 部署后自动旧版本清理）。

@@ -1,6 +1,13 @@
 # 更新记录
 
-当前版本 **v1.12.0 · 第 42 次源码迭代**。
+当前版本 **v1.12.1 · 第 43 次源码迭代**。
+
+## v1.12.1 (2026-12-11)
+
+修复 `v1.12.0` 启动 Claude Desktop 时因命令行参数命中官方防篡改黑名单导致“未能确认 Claude 使用专用连接”的根因问题：
+
+- **移除被官方 Desktop 19.x 明确拒启的 `--host-resolver-rules` 开关**（`ClaudeGuard.psm1`）：官方 `app.asar` 启动阶段会检查 `remote-debugging-port`、`ignore-certificate-errors`、`host-resolver-rules` 等调试/网络覆写开关，命中即向 `stderr` 输出 `Claude: refusing to start — a debugging or network-override switch is present on the command line.` 并以退出码 `1` 秒退。移除该开关后完整保留 `--proxy-server`（HTTP 代理端远程 DNS 解析）、`--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--lang=en-US`、进程级 `TZ`/`LANG`/静默遥测、客户端内置 `dnsPrefetchingEnabled=false` 以及全包 39 条 Windows 防火墙非回环出站阻断（零安全降级）。
+- **新增启动秒退即时快败与官方禁用开关防回归守卫**（`ClaudeGuard.psm1`、`Test-ClaudeFenceAndSpeed.ps1`）：`Assert-GuardDesktopNetwork` 检测到主进程已退出时不再盲等 45 秒超时，立即附带 `private/desktop.stderr.log` 真实首行原因返回；`Test-ClaudeFenceAndSpeed.ps1` 新增断言拒绝 `Start-GuardDesktop` 传入任何官方黑名单调试/网络覆写开关。
 
 ## v1.12.0 (2026-12-11)
 

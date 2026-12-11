@@ -2,7 +2,9 @@
 
 面向 **Windows x64、Claude Desktop 及其本地 Code 会话**的桌面安全入口。项目提供专用代理、防火墙与执行门禁核验、后台守护、版本显示，以及官方 Desktop 和配套 Code 的受控更新。
 
-当前源码基线：**v1.12.0 · 第 42 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+当前源码基线：**v1.12.1 · 第 43 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+
+v1.12.1 修复 `v1.12.0` 启动 Claude Desktop 时触发官方命令行防篡改拒启导致“未能确认 Claude 使用专用连接”的根因问题：官方 Desktop `19.x` 明确禁止 `--host-resolver-rules` 等调试/网络覆写开关（触发 `Claude: refusing to start — a debugging or network-override switch is present on the command line.` 并秒退）；移除 `--host-resolver-rules`（保留 `--proxy-server` 代理端解析、`--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--lang=en-US`、进程级 `TZ`/`LANG`/静默遥测与全包 39 条防火墙阻断，不降级任何网络隔离），同时在 `Assert-GuardDesktopNetwork` 增加主进程提前退出秒级快败与 `stderr` 诊断透传，并在 `Test-ClaudeFenceAndSpeed.ps1` 加入官方禁用开关防回归检查。
 
 v1.12.0 围绕「更周全防检测围栏、更快速度、更小空间、更少弹窗」实施全面工程升级：(1) **运行围栏加固**：自动发现并把 MSIX 包内全部联网辅助程序（`cowork-svc.exe`、`github-mcp-server.exe`、`claude-ssh-broker.exe`、`claude-ssh-proxy.exe`、`chrome-native-host.exe` 等）纳入防火墙出站/共享代理阻断规则与运行时连接巡检；受保护 Desktop 启动注入 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost` 与 `--lang=en-US`，并按核准出口国家为进程树注入 `TZ`、`LANG=en_US.UTF-8` 及 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` / `DISABLE_TELEMETRY=1` / `DISABLE_ERROR_REPORTING=1`（不改动 Windows 全局时区）；专用 Xray 入口启用 `sniffing (http/tls, routeOnly)`；(2) **核心巡检百倍提速**：使用原生 Win32 `iphlpapi.dll::GetExtendedTcpTable`（`< 2 ms`）替代耗时 `~6.7s` 的 `Get-NetTCPConnection`，使用 `.NET NetworkInterface`（`< 5 ms`）替代 `Get-NetAdapter` CIM，清理模块改用单轮 `Get-NetFirewallApplicationFilter` 哈希表批量索引，守护每轮 `Policy`/`Runtime` 从 `18–25s` 压缩至亚秒级；(3) **深度空间瘦身**：清理阶段保留 `.zst` 离线压缩包并移除 290 MB 常驻未压缩 `.exe`（缓存修复按需校验解压），三处同卷 `claude.exe` 缓存通过 NTFS 硬链接共享物理存储（再省 ~580 MB），并压缩日志轮转至 512 KB 与回收旧候选目录；(4) **无感交互**：启动前遇可修复网络风控扣分项自动静默自愈并复测通过即直接打开 Claude，「登录链接」检测剪贴板官方链接一步直达专用浏览器免二次确认框。
 
@@ -148,5 +150,6 @@ flowchart LR
   E --> F["v1.10.3 防火墙批量枚举与幂等回滚"]
   F --> G["v1.10.4 修复新版建规 StrictMode 解包缺陷"]
   G --> H["v1.11.0 部署后自动全量清理旧版本"]
-  H --> I["v1.12.0 全包辅助围栏、百倍提速、硬链接瘦身与静默自愈"]
+  H --> I["v1.12.0 全包辅助围栏、百倍提速与硬链接瘦身"]
+  I --> J["v1.12.1 移除官方拒启开关并增加启动秒退快败诊断"]
 ```
