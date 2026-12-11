@@ -679,13 +679,16 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
     $processes=@(Get-CimInstance Win32_Process)
     $desktop=@($processes|Where-Object ExecutablePath -eq $d.Desktop.Path)
     $code=@($processes|Where-Object {$_.ExecutablePath -in @($d.CodePaths)})
+    $auxPaths=@(if(Get-Command Get-GuardAuxiliaryPaths -ErrorAction SilentlyContinue){Get-GuardAuxiliaryPaths $d})
+    $aux=@(if($auxPaths.Count){$processes|Where-Object {$_.ExecutablePath -in $auxPaths}})
     $mains=@($desktop|Where-Object {$_.CommandLine -notmatch '--type='})
     $issues=[Collections.Generic.List[string]]::new()
     foreach($main in $mains){if($main.CommandLine -notmatch '--proxy-server=http://127.0.0.1:10818'){$issues.Add('DesktopFixedProxyMissing')}}
-    $pids=@($desktop|ForEach-Object ProcessId)+@($code|ForEach-Object ProcessId)
+    $pids=@($desktop|ForEach-Object ProcessId)+@($code|ForEach-Object ProcessId)+@($aux|ForEach-Object ProcessId)
     $descendants=@($pids)
     do{$added=@($processes|Where-Object {$_.ParentProcessId -in $descendants -and $_.ProcessId -notin $descendants}|ForEach-Object ProcessId);$descendants+=@($added)}while($added.Count)
-    $tcp=@(Get-NetTCPConnection -ErrorAction Stop)
+    $tcpCmd=Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue
+    $tcp=if($tcpCmd -and $tcpCmd.ModuleName -ne 'NetTCPIP'){@(Get-NetTCPConnection -ErrorAction Stop)}elseif(Get-Command Get-GuardTcpConnections -ErrorAction SilentlyContinue){@(Get-GuardTcpConnections)}else{@(Get-NetTCPConnection -ErrorAction Stop)}
     $listeners=@(Get-GuardTcpListeners)
     $connections=@($tcp|Where-Object {$_.OwningProcess -in $pids -and $_.State -in 'Established','SynSent'})
     $listenerPorts=@{};$established=@{};$pairedOwners=@{}

@@ -1,4 +1,4 @@
-﻿Set-StrictMode -Version Latest
+Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Get-ClaudeDesktopUpdateArtifact([string]$Root,[string]$Id,[string]$Kind='Operation') {
@@ -314,7 +314,11 @@ function Invoke-ClaudeDesktopUpdateMaintenance([string]$Root,[string]$Id,[switch
         $null=Set-GuardMaintenanceOperation $Id @{Phase='PreparingInstall';PreparationResultFile=$result;StageId=$null;StageFile=$null;StageHash=$null;ResultFile=$null;BackupFile=$null;BackupHash=$null;TaskBackup=$null;TaskBackupHash=$null;ProxyBackup=$null;ProxyBackupHash=$null;DesktopTaskSnapshot=$null;SupervisorSuspended=$false;BaselineChanged=$false}
         return
     }
-    if($m.Status -ne 'Completed' -or -not (Get-GuardMaintenanceUiResult $m).Success){throw '安装后维护尚未成功完成。'}
+    if($m.Status -ne 'Completed' -or -not (Get-GuardMaintenanceUiResult $m).Success){
+        $detail=Get-GuardLifecycleValue $m 'Reason'
+        if($detail){throw ('安装后维护尚未成功完成：'+$detail)}
+        throw '安装后维护尚未成功完成。'
+    }
 }
 function Invoke-ClaudeDesktopUpdateInstallation([string]$Root,[string]$Id,[string]$RequestHash) {
     if(-not (Test-GuardAdmin)){throw '需要同账号管理员授权。'}
@@ -352,22 +356,29 @@ function Invoke-ClaudeDesktopUpdateInstallation([string]$Root,[string]$Id,[strin
         Invoke-ClaudeDesktopUpdateMaintenance $Root $Id
         $null=Set-ClaudeDesktopUpdate $Root $r.DownloadId @{Status='Completed';Phase='Completed';CompletedAt=[datetimeoffset]::UtcNow.ToString('o');Message='更新安装与版本维护完成，后台守护已核验。';FailureKind=$null}
     }catch{
-        $failure=Get-ClaudeDesktopUpdateInstallFailure $_;$reason=$failure.Detail;$restored=$false;$unchanged=$false
+        $failure=Get-ClaudeDesktopUpdateInstallFailure $_;$reason=$failure.Detail;$restored=$false;$unchanged=$false;$rollbackError=$null
         $prior=Read-GuardMaintenanceOperation $Id
         $existingRecovery=[bool](Get-GuardLifecycleValue $prior 'RecoveryRequired' $false)
-        if(-not $suspended){$restored=[bool](Get-GuardLifecycleValue $prior 'RollbackRestored' $false)}
+        $priorRestored=[bool](Get-GuardLifecycleValue $prior 'RollbackRestored' $false)
+        if(-not $suspended){$restored=$priorRestored}
         # 安装结果未知时仍保留保守暂停；只有程序身份、哈希和防护基线均未变
         # 才撤销“基线变化”标记，防止资源占用失败造成不必要的永久安全暂停。
         if(-not $migrationStarted){try{$unchanged=Test-ClaudeDesktopUpdateBaselineUnchanged $Root $installBaseline}catch{}}
         if($unchanged -and -not $existingRecovery){$null=Set-GuardMaintenanceOperation $Id @{BaselineChanged=$false} -Recovery}
-        if($suspended){try{Restore-GuardMaintenanceBackup (Read-GuardMaintenanceOperation $Id);$restored=$true}catch{}}
+        # 安装后维护自身已完成回滚且无恢复要求时，不重复触发二次回滚，避免覆盖已恢复状态。
+        if($migrationStarted -and $priorRestored -and -not $existingRecovery -and $prior.Status -eq 'Failed'){
+            $restored=$true
+        }elseif($suspended){
+            try{Restore-GuardMaintenanceBackup (Read-GuardMaintenanceOperation $Id);$restored=$true}catch{$rollbackError=$_.Exception.Message}
+        }
         $needsRecovery=$existingRecovery -or ($suspended -and -not $restored)
         $retry=$failure.ResourcesInUse -and $unchanged -and $restored -and -not $needsRecovery
         $kind=if($failure.ResourcesInUse){'PackageResourcesInUse'}else{'DesktopUpdateFailed'}
         $message=if($retry){'Windows 仍报告 Claude 后台资源占用（0x80073D02）。旧版及防护已恢复，官方包已保留；完全退出 Claude 和本地 Code 后可再次点击“安装并维护”。'}else{'更新未完成：'+$reason+' 请点击“维护版本”恢复或重新核验。'}
         if($retry -and $failure.ActivityId){$message+=' 诊断 ID：'+$failure.ActivityId}
+        $detail=if($rollbackError){$failure.Detail+'; rollback failed: '+$rollbackError}else{$failure.Detail}
         $status=if($needsRecovery){'Interrupted'}else{'Failed'}
-        $null=Set-GuardMaintenanceOperation $Id @{Status=$status;Phase=$status;RecoveryRequired=$needsRecovery;RollbackRestored=$restored;FailureKind=$kind;Reason=$message;InstallerErrorCode=$failure.ErrorCode;InstallerActivityId=$failure.ActivityId;InstallerErrorDetail=$failure.Detail} -Recovery
+        $null=Set-GuardMaintenanceOperation $Id @{Status=$status;Phase=$status;RecoveryRequired=$needsRecovery;RollbackRestored=$restored;FailureKind=$kind;Reason=$message;InstallerErrorCode=$failure.ErrorCode;InstallerActivityId=$failure.ActivityId;InstallerErrorDetail=$detail} -Recovery
         $updateStatus=if($retry){'Ready'}else{$status}
         $null=Set-ClaudeDesktopUpdate $Root $r.DownloadId @{Status=$updateStatus;Phase=$updateStatus;FailureKind=$kind;Message=$message;CompletedAt=[datetimeoffset]::UtcNow.ToString('o');InstallerErrorCode=$failure.ErrorCode;InstallerActivityId=$failure.ActivityId}
         throw

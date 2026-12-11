@@ -1,8 +1,9 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$Install,[string]$StageFile,[string]$StageHash,[string]$ResultFile,[string]$OperationId,[string]$RecoverOperationId,[switch]$ContinueDesktopUpdate)
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'ClaudeCodeGate.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard-Cleanup.psm1') -Force
 function Assert-PrivateFile([string]$Path,[string]$Pattern) {
     $full=[IO.Path]::GetFullPath($Path)
     if([IO.Path]::GetDirectoryName($full) -ne (Get-GuardPath 'private') -or [IO.Path]::GetFileName($full) -notmatch $Pattern){throw 'Invalid maintenance artifact path.'}
@@ -155,10 +156,12 @@ if($Install) {
         if($OperationId){$null=Set-GuardMaintenanceOperation $OperationId @{BaselineChanged=$true}}
         $baselineChanged=$true;Write-GuardJson (Get-GuardPath 'private\deployment.json') $candidate
         Set-MigrationPhase 'InstallFirewall'
-        Install-GuardFirewall
+        $installedFirewall=@{}
+        Install-GuardFirewall -RuleSnapshot $installedFirewall
         $fresh=Read-GuardJson (Get-GuardPath 'private\firewall.json')
         $fresh.Rules=@($fresh.Rules)+@($priorRules.Rules|Where-Object {$_.Name -notin @($fresh.Rules.Name)})
         Write-GuardJson (Get-GuardPath 'private\firewall.json') $fresh
+        $installedActiveRules=$null;if($installedFirewall.ContainsKey('Rules')){$installedActiveRules=@($installedFirewall['Rules'])}
         Set-MigrationPhase 'PrepareCodeCaches'
         # Preserve the pre-migration ACL of newly covered cache roots for removal/rollback.
         $gateBackupPath=Get-GuardPath 'private\code-gate-backup.json'
@@ -180,12 +183,16 @@ if($Install) {
         foreach($path in $d.CodePaths) {
             if(Test-Path $path){$acl=[Security.AccessControl.FileSecurity]::new();$acl.SetAccessRuleProtection($false,$false);Set-CodeAccessOnlyAcl $path $acl}
         }
+        $primaryCodePath=$null
         foreach($path in $expectedPaths) {
             $folder=Split-Path $path -Parent;New-Item -ItemType Directory -Path $folder -Force|Out-Null
-            if(-not (Test-Path $path)){Copy-Item -LiteralPath $stage.PayloadPath -Destination $path}
+            if(-not (Test-Path $path)){
+                $null=Copy-GuardCodePayloadDeduplicated -SourcePath $stage.PayloadPath -DestinationPath $path -ExistingVerifiedPath $primaryCodePath
+            }
+            if(-not $primaryCodePath){$primaryCodePath=$path}
             [IO.File]::WriteAllText((Join-Path $folder '.verified'),$candidate.CodeGate.CompressedHash,[Text.UTF8Encoding]::new($false))
             Write-GuardJson (Join-Path $folder '.payload') @{sha256=$candidate.CodeGate.PayloadHash;size=(Get-Item $path).Length}
-            Protect-CodeBinary $path
+            if($null -ne $installedActiveRules){Protect-CodeBinary $path $installedActiveRules $fresh}else{Protect-CodeBinary $path}
         }
         New-ItemProperty -Path 'HKCU:\SOFTWARE\Policies\Claude' -Name disableAutoUpdates -PropertyType DWord -Value 1 -Force|Out-Null
         Assert-MigrationBudget
@@ -227,6 +234,16 @@ if($Install) {
         Set-MigrationPhase 'AwaitSupervisorReady'
         $health=Wait-GuardSupervisorReady -TimeoutSeconds 90 -DeadlineUtc $budgetEnd.AddSeconds(-120)
         Assert-MigrationBudget
+        if(-not $ContinueDesktopUpdate){
+            # 新版本全部核验与守护就绪通过后再清理旧版本包、旧缓存、孤立旧防火墙规则与历史临时工件；
+            # 清理异常仅记录诊断，不影响已核验通过的新版本防护状态。
+            Set-MigrationPhase 'CleanupOldVersions'
+            try{
+                $result['OldVersionCleanup']=Invoke-GuardOldVersionCleanup -Root ([IO.Path]::GetFullPath((Get-GuardPath '.'))) -IncludeFirewall $true -KeepOperationIds @(if($OperationId){$OperationId}) -KeepStageIds @($stage.Id) -KeepResultFiles @($ResultFile)
+            }catch{
+                $result['OldVersionCleanup']=[pscustomobject]@{Success=$false;Error=$_.Exception.Message}
+            }
+        }
         Set-MigrationPhase 'Completed'
         $result['DesktopSupervisorVerified']=$true
         $result.DesktopVersion=$candidate.Desktop.Version;$result.CodeVersion=$candidate.CodeGate.Version;$result.Success=$true
@@ -243,7 +260,7 @@ if($Install) {
                 # 保留无入口 OperationId 的命令行维护兼容；精确停止后恢复旧任务。
                 $null=Suspend-GuardSupervisorTask -State (Get-GuardState) -TimeoutSeconds 30
                 if($baselineChanged){
-                    Restore-GuardCodeMigrationPermissions (Read-GuardJson $rollback)
+                    Restore-GuardCodeMigrationPermissions (Read-GuardJson $rollback) @($stage.Candidate.CodePaths)
                     Write-GuardJson (Get-GuardPath 'private\deployment.json') $oldState;Stop-GuardProxyEmergency;Write-GuardJson (Get-GuardPath 'private\safety-hold.json') @{Time=(Get-Date -Format o);Reason='Reviewed maintenance failed; reviewed migration required.'}
                 }
                 if($configBackup){Copy-Item -LiteralPath $configBackup -Destination (Get-GuardPath 'private\proxy.json')}
@@ -310,6 +327,7 @@ Assert-PreparationBudget
 $roots=@(Get-GuardCodeCacheRoots $current)
 $candidate=$d|ConvertTo-Json -Depth 30|ConvertFrom-Json
 $candidate.Desktop=$current
+$candidate|Add-Member -NotePropertyName AuxiliaryPaths -NotePropertyValue @(Get-GuardDesktopAuxiliaryExecutables $current.Path) -Force
 $candidate.CodePaths=@($roots|ForEach-Object {Join-Path $_ ($m.desktopCodeVersion+'\'+$m.platform.checksum.Substring(0,12)+'\claude.exe')})
 $candidate.CodeGate=@{Schema=1;Roots=$roots;Version=$m.desktopCodeVersion;PayloadHash=(Get-GuardHash $payload).ToLowerInvariant();PayloadPath=$payload;ArchivePath=$archive;ArchiveHash=(Get-GuardHash $archive);CompressedHash=$m.platform.checksum}
 $sameVersion=($current.Hash -eq $d.Desktop.Hash -and $candidate.CodeGate.PayloadHash -eq $d.CodeGate.PayloadHash)
@@ -322,7 +340,7 @@ $configStage=Get-GuardPath ('private\proxy-stage-'+$id+'.json')
 Write-GuardJson $configStage (New-GuardIPv4Config (Read-GuardJson (Get-GuardPath 'private\proxy.json')))
 Test-GuardProxyConfiguration $configStage $d
 $candidate.ProxyConfigHash=Get-GuardHash $configStage
-$files=@('ClaudeGuard.psm1','ClaudeGuard-Lifecycle.ps1','ClaudeGuard-Health.ps1','ClaudeSupervisorHost.cs','runtime\ClaudeSupervisorHost.exe','runtime\ClaudeProGuard.exe','private\launcher-paths.txt','ClaudeCodeGate.psm1','ClaudeGuard-Supervisor-v2.ps1','ClaudeGuard-Runtime.psm1','Read-ClaudeProcessEnvironment.py','ClaudeGuard-UiBridge.ps1','Update-ClaudeGuard.ps1','Repair-ClaudeCodeContext-Admin.ps1','ClaudeGuard-CacheRepair.psm1','Install-ClaudeGuard.ps1','Read-DesktopCodeManifest.cjs','Expand-VerifiedCode.cjs','ClaudeGuard-VersionInfo.psm1','Get-ClaudeVersionInfo.ps1','ClaudeGuard-DesktopUpdate.psm1','Invoke-ClaudeDesktopUpdate.ps1')
+$files=@('ClaudeGuard.psm1','ClaudeGuard-Lifecycle.ps1','ClaudeGuard-Health.ps1','ClaudeSupervisorHost.cs','runtime\ClaudeSupervisorHost.exe','runtime\ClaudeProGuard.exe','private\launcher-paths.txt','ClaudeCodeGate.psm1','ClaudeGuard-Cleanup.psm1','ClaudeGuard-Supervisor-v2.ps1','ClaudeGuard-Runtime.psm1','Read-ClaudeProcessEnvironment.py','ClaudeGuard-UiBridge.ps1','Update-ClaudeGuard.ps1','Repair-ClaudeCodeContext-Admin.ps1','ClaudeGuard-CacheRepair.psm1','Install-ClaudeGuard.ps1','Read-DesktopCodeManifest.cjs','Expand-VerifiedCode.cjs','ClaudeGuard-VersionInfo.psm1','Get-ClaudeVersionInfo.ps1','ClaudeGuard-DesktopUpdate.psm1','Invoke-ClaudeDesktopUpdate.ps1')
 $stage=[ordered]@{Id=$id;Created=(Get-Date -Format o);PreviousStateHash=(Get-GuardHash (Get-GuardPath 'private\deployment.json'));Candidate=$candidate;PayloadPath=$payload;Manifest=$m;ConfigStage=$configStage;ScriptHashes=@($files|ForEach-Object { @{Name=$_;Hash=(Get-GuardHash (Get-GuardPath $_))} })}
 $stagePath=Get-GuardPath ('private\upgrade-stage-'+$id+'.json')
 Write-GuardJson $stagePath $stage

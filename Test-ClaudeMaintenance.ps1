@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 $ErrorActionPreference='Stop'
 $project=$PSScriptRoot
@@ -74,6 +74,11 @@ function Wait-GuardSupervisorReady {
     $global:MaintenanceFixtureCalls.Add(('wait-ready-'+$TimeoutSeconds))
     if($global:MaintenanceFixtureFailure -eq 'readiness'){throw 'injected-readiness-failure'}
     [pscustomobject]@{Status='Healthy'}
+}
+function Invoke-GuardOldVersionCleanup {
+    param([string]$Root,[bool]$IncludeFirewall=$true,[switch]$DryRun,[string[]]$KeepOperationIds=@(),[string[]]$KeepStageIds=@(),[string[]]$KeepResultFiles=@())
+    $global:MaintenanceFixtureCalls.Add('cleanup-old-versions')
+    [pscustomobject]@{Success=$true;DryRun=[bool]$DryRun;FreedBytes=0;FreedMB=0;RemovedFirewallRuleCount=0}
 }
 function Reset-State {
     $global:MaintenanceFixtureFailure='';$global:MaintenanceFixtureDisabled=$false;$global:MaintenanceFixtureProgressWriteFailure=$false;$global:MaintenanceFixtureCalls.Clear();$global:MaintenanceFixtureCacheCalls.Clear();$global:MaintenanceFixtureReadinessCalls.Clear()
@@ -169,6 +174,7 @@ foreach($failure in @('','firewall','policy','readiness')){
         Require ($global:MaintenanceFixtureCalls.IndexOf('resume') -lt $global:MaintenanceFixtureCalls.IndexOf('wait-ready-180') -and $global:MaintenanceFixtureCalls.IndexOf('wait-ready-180') -lt $global:MaintenanceFixtureCalls.IndexOf('start-proxy') -and $global:MaintenanceFixtureCalls.IndexOf('start-proxy') -lt $global:MaintenanceFixtureCalls.IndexOf('wait-ready-90')) 'initial-180-second-readiness-precedes-retained-proxy-validation'
         Require ('AwaitInitialSupervisorReady' -in @($result.Phases.Phase) -and 'VerifyRestoredProxy' -in @($result.Phases.Phase)) 'initial-readiness-and-proxy-validation-have-distinct-phase-evidence'
         Require ($global:MaintenanceFixtureCalls.IndexOf('cache-administrator') -lt $global:MaintenanceFixtureCalls.IndexOf('cache-desktop') -and $result.CacheRepairResults.Count -eq 2) 'both-cache-context-results-are-retained-in-execution-order'
+        Require ('CleanupOldVersions' -in @($result.Phases.Phase) -and $global:MaintenanceFixtureCalls.IndexOf('wait-ready-90') -lt $global:MaintenanceFixtureCalls.IndexOf('cleanup-old-versions') -and $result.OldVersionCleanup.Success) 'post-migration-cleanup-runs-after-final-readiness'
     }else{
         Require (-not $result.Success -and $result.RollbackRestored -and -not $result.RollbackError -and $final.Status -eq 'Failed') ('real-install-'+$failure+'-failure-rolls-back')
         Require (((Get-GuardHash (Get-GuardPath 'private\deployment.json')) -eq $f.OldStateHash) -and 'restore-task' -in $global:MaintenanceFixtureCalls -and 'start' -in $global:MaintenanceFixtureCalls) ('real-install-'+$failure+'-restores-baseline-and-task')
@@ -188,6 +194,7 @@ $null=& (Get-GuardPath 'Update-ClaudeGuard.ps1') -Install -StageFile $f.Stage -S
 $continued=Read-GuardMaintenanceOperation $f.Id
 Require ((Read-GuardJson $f.Result).Success -and $continued.Status -eq 'Running' -and $continued.Phase -eq 'PreparingInstall') 'pre-install-maintenance-success-keeps-update-running'
 Require (-not (Get-GuardMaintenanceUiResult $continued).Success -and (Get-GuardMaintenanceUiResult $continued).Pending) 'pre-install-maintenance-does-not-publish-final-success'
+Require ('cleanup-old-versions' -notin $global:MaintenanceFixtureCalls) 'pre-install-maintenance-skips-old-version-cleanup'
 $f=Prepare-FixtureInstall
 $missingRoot=(Get-GuardState).CodeGate.Roots[1]
 $fixtureFull=[IO.Path]::GetFullPath($Fixture).TrimEnd('\')+'\'
@@ -234,11 +241,30 @@ $recovered=Read-GuardMaintenanceOperation $f.Id
 Require ($recovered.RollbackRestored -and -not $recovered.RecoveryRequired -and $recovered.Status -eq 'Failed') 'real-recovery-branch-clears-interrupted-pre-mutation-operation'
 $null=New-GuardMaintenanceOperation ([guid]::NewGuid().ToString('N'))
 Require $true 'reviewed-maintenance-can-retry-after-recovery'
+# 复现真实死锁：安装失败已完成首次回滚（deployment.json 已恢复旧基线）后再次进入中断恢复，必须幂等成功。
+$f=Prepare-FixtureInstall;$global:MaintenanceFixtureFailure='firewall'
+$null=& (Get-GuardPath 'Update-ClaudeGuard.ps1') -Install -StageFile $f.Stage -StageHash $f.StageHash -ResultFile $f.Result -OperationId $f.Id
+Require ((Get-GuardHash (Get-GuardPath 'private\deployment.json')) -eq $f.OldStateHash) 'idempotent-recovery-precondition-already-rolled-back'
+$null=Set-GuardMaintenanceOperation $f.Id @{Status='Interrupted';Phase='Interrupted';RecoveryRequired=$true;RollbackRestored=$false} -Recovery
+$global:MaintenanceFixtureCalls.Clear()
+$null=& (Get-GuardPath 'Update-ClaudeGuard.ps1') -RecoverOperationId $f.Id
+$recoveredAgain=Read-GuardMaintenanceOperation $f.Id
+Require ($recoveredAgain.RollbackRestored -and -not $recoveredAgain.RecoveryRequired -and $recoveredAgain.Status -eq 'Failed' -and (Get-GuardHash (Get-GuardPath 'private\deployment.json')) -eq $f.OldStateHash -and 'enable' -in $global:MaintenanceFixtureCalls -and 'start' -in $global:MaintenanceFixtureCalls) 'idempotent-recovery-succeeds-after-baseline-already-restored'
+# 篡改候选备份中的未核准路径必须在暂停守护任务前就被拒绝，防止留下禁用任务。
+$tamperedOp=Read-GuardMaintenanceOperation $f.Id
+$tamperedBackup=Read-GuardJson $tamperedOp.BackupFile
+$tamperedBackup.CandidateCodePaths=@('C:\Windows\System32\notepad.exe')
+Write-GuardJson $tamperedOp.BackupFile $tamperedBackup
+$null=Set-GuardMaintenanceOperation $f.Id @{Status='Interrupted';Phase='Interrupted';RecoveryRequired=$true;BackupHash=(Get-GuardHash $tamperedOp.BackupFile)} -Recovery
+$global:MaintenanceFixtureCalls.Clear();$tamperedRejected=$false
+try{$null=& (Get-GuardPath 'Update-ClaudeGuard.ps1') -RecoverOperationId $f.Id}catch{$tamperedRejected=$_.Exception.Message -match 'not approved'}
+Require ($tamperedRejected -and 'disable' -notin $global:MaintenanceFixtureCalls -and 'stop' -notin $global:MaintenanceFixtureCalls) 'tampered-candidate-acl-path-rejected-before-suspending-supervisor'
 $null=Reset-State
 $prepareText=Get-Content -LiteralPath (Join-Path $Project 'Update-ClaudeGuard.ps1') -Raw
 $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseInput($prepareText,[ref]$tokens,[ref]$errors)
 $hashLists=@($ast.FindAll({param($node)$node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$files'},$true))
 Require ($hashLists.Count -eq 1 -and 'ClaudeGuard-CacheRepair.psm1' -in @($hashLists[0].Right.FindAll({param($node)$node -is [Management.Automation.Language.StringConstantExpressionAst]},$true)|ForEach-Object {$_.Value})) 'reviewed-stage-hash-list-includes-cache-repair-budget-module'
+Require ($hashLists.Count -eq 1 -and 'ClaudeGuard-Cleanup.psm1' -in @($hashLists[0].Right.FindAll({param($node)$node -is [Management.Automation.Language.StringConstantExpressionAst]},$true)|ForEach-Object {$_.Value})) 'reviewed-stage-hash-list-includes-cleanup-module'
 $networkBranch=@($ast.FindAll({param($node)$node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if(-not (Test-Path (Get-GuardPath ''private\safety-hold.json''))') -and $node.Extent.Text.Contains('DesktopTaskSnapshot')},$true))
 Require ($networkBranch.Count -eq 1) 'desktop-update-preparation-network-branch-located'
 $compressed=Get-GuardPath 'private\fixture-cached-code.zst'

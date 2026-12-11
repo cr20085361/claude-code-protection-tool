@@ -52,7 +52,7 @@ $proxyPid=$null
 $phase='Starting'
 $phaseStarted=[datetime]::UtcNow.ToString('o')
 function Write-SupervisorEvent([string]$Kind,$Data) {
-    if((Test-Path $log) -and (Get-Item $log).Length -gt 2097152){[IO.File]::Move($log,$log+'.previous',$true)}
+    if((Test-Path $log) -and (Get-Item $log).Length -gt 524288){[IO.File]::Move($log,$log+'.previous',$true)}
     [IO.File]::AppendAllText($log,(@{Time=[datetime]::UtcNow.ToString('o');Kind=$Kind;Data=$Data}|ConvertTo-Json -Depth 6 -Compress)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
 }
 function Write-SupervisorHealth {
@@ -87,7 +87,8 @@ function Save-SupervisorRecovery {
 }
 function Stop-SupervisorActiveSessions([string]$Trigger,[string]$Detail) {
     if(-not $deployment){return 0}
-    $targets=@($deployment.Desktop.Path)+@($deployment.CodePaths)
+    $auxTargets=@(if(Get-Command Get-GuardAuxiliaryPaths -ErrorAction SilentlyContinue){Get-GuardAuxiliaryPaths $deployment})
+    $targets=@($deployment.Desktop.Path)+@($deployment.CodePaths)+$auxTargets
     $active=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue|Where-Object {$_.ExecutablePath -in $targets})
     if(-not $active.Count){return 0}
     $stoppedCount=0
@@ -196,7 +197,8 @@ try {
                 }catch{
                     if($_.Exception.Message -match 'Fixed egress mismatch'){throw}
                     $failures++;$reason=$_.Exception.Message;$lastFailureReason=$reason
-                    $targets=@($deployment.Desktop.Path)+@($deployment.CodePaths)
+                    $auxTargets=@(if(Get-Command Get-GuardAuxiliaryPaths -ErrorAction SilentlyContinue){Get-GuardAuxiliaryPaths $deployment})
+    $targets=@($deployment.Desktop.Path)+@($deployment.CodePaths)+$auxTargets
                     $liveProtected=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue|Where-Object {$_.ExecutablePath -in $targets})
                     if($failures -eq 1 -and $liveProtected.Count -gt 0){
                         $nextProbe=[datetime]::UtcNow.AddSeconds(15)

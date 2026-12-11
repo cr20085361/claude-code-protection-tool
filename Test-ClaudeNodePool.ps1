@@ -17,6 +17,12 @@ Check 'single-node-direct-closed-without-observatory' {
     Assert-GuardXrayNodePool $singlePool $singleState
     if($singlePool.PSObject.Properties['observatory']){throw 'Single-node config should not mount observatory blackhole.'}
     if($singlePool.routing.rules[1].outboundTag -ne 'node-0'){throw 'Single-node config should route directly to node-0.'}
+    if(-not $singlePool.inbounds[0].sniffing.enabled -or -not $singlePool.inbounds[0].sniffing.routeOnly){throw 'Sniffing routeOnly should be enabled.'}
+}
+Check 'sniffing-route-only-false-rejected' {
+    $bad=$singlePool|ConvertTo-Json -Depth 40|ConvertFrom-Json
+    $bad.inbounds[0].sniffing.routeOnly=$false
+    Refuse {Assert-GuardXrayNodePool $bad $singleState}
 }
 Check 'single-node-legacy-balancer-accepted' {
     $legacy=[pscustomobject]@{

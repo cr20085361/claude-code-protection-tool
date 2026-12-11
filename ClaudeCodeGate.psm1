@@ -59,9 +59,9 @@ function Assert-CodeCacheGate([string]$Path) {
     })
     if (-not $acl.AreAccessRulesProtected -or $matches.Count -ne 1) { throw 'Code cache execution gate is missing or changed.' }
 }
-function Protect-CodeBinary([string]$Path) {
+function Protect-CodeBinary([string]$Path,[object[]]$ActiveRules=$null,$Snapshot=$null) {
     $d=Get-GuardState
-    Assert-GuardRule $Path
+    if($null -ne $ActiveRules){Assert-GuardRule $Path $ActiveRules $Snapshot}else{Assert-GuardRule $Path}
     $acl=[Security.AccessControl.FileSecurity]::new()
     $acl.SetAccessRuleProtection($true,$false)
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($d.UserSid),'ReadAndExecute','Allow'))
@@ -96,7 +96,7 @@ function Test-CodeCacheGate {
     }
     Write-GuardJson (Get-GuardPath 'evidence\code-execution-gate-test.json') @{Time=(Get-Date -Format o);Passed=$true;Results=$results;CredentialsUsed=$false}
 }
-function Assert-CodePrepared {
+function Assert-CodePrepared([object[]]$ActiveRules=$null,$Snapshot=$null) {
     $d=Get-GuardState
     if ($d.CodeCoverage -notin @('prepared','verified') -or $d.CodeGate.Schema -ne 1) { throw 'Local Code protection is not prepared.' }
     if(@(Compare-Object @(Get-GuardCodeCacheRoots $d.Desktop|Sort-Object) @($d.CodeGate.Roots|Sort-Object)).Count){throw 'Code cache path coverage requires reviewed migration.'}
@@ -111,8 +111,10 @@ function Assert-CodePrepared {
             }
         }
     }
+    $rules=@(if($null -ne $ActiveRules){$ActiveRules}else{Get-NetFirewallRule -PolicyStore ActiveStore -Name 'ClaudeProGuard*' -ErrorAction Stop})
+    $snap=if($null -ne $Snapshot){$Snapshot}else{Read-GuardJson (Get-GuardPath 'private\firewall.json')}
     foreach($path in $d.CodePaths) {
-        Assert-GuardRule $path
+        Assert-GuardRule $path $rules $snap
         if((Get-GuardHash $path) -ne $d.CodeGate.PayloadHash){throw 'Approved Code binary changed.'}
         $acl=Get-Acl -LiteralPath $path
         if(-not $acl.AreAccessRulesProtected){throw 'Approved Code binary execution permission changed.'}

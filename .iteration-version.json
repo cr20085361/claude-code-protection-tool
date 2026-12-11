@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.10.2",
-  "completed_iterations": 38,
+  "current_version": "v1.12.0",
+  "completed_iterations": 42,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1212,6 +1212,70 @@
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "5e615e54ce59326f4b39e11d6ea31094226b450d67f4fe5a529f3fc61f64441a",
         "file_count": 86
+      }
+    },
+    {
+      "id": "ddb43179-f020-4ec3-a47b-190673c79012",
+      "from_version": "v1.10.2",
+      "to_version": "v1.10.3",
+      "level": "patch",
+      "summary": "修复防火墙重复全量枚举导致的升级维护超时，修复维护回滚非幂等与安装后双回滚导致的永久中断死锁",
+      "verification": "Test-ClaudeFirewallBatch.ps1 10 项（含非 DesktopOnly 单轮 ActiveStore 批量枚举与 Assert-CodePrepared 复用）、Test-ClaudeCodePaths.ps1、Test-ClaudeCodeCacheRepair.ps1、Test-ClaudeCacheRepairBudget.ps1、Test-ClaudeCacheRepairContext.ps1、Test-ClaudeMaintenance.ps1（含基线已恢复后的幂等恢复及篡改候选路径在暂停守护前拒绝）、Test-ClaudeDesktopUpdate.ps1 96 项（含安装后维护已回滚时跳过二次回滚并保留原始失败原因）、Test-ClaudeLifecycle.ps1、Test-ClaudeSupervisorDecisions.ps1、Test-ClaudeNodePool.ps1 及 80 份 PowerShell 语法检查全部通过；候选与已安装 EXE 1.10.3.0 的版本门槛、原生版本窗口、PS/C# 健康契约验证通过；共享代理进程保持连续。待用户在界面点击“维护版本”完成本机同账号管理员 UAC 恢复与 18.57950.2.0/2.1.341 迁移。",
+      "recorded_at": "2026-12-10T16:08:59.5134208+08:00",
+      "completed_at": "2026-12-10T16:08:59.5134208+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "dfbdf4528c74f1f9541d021a33399a4f3e9b577c025c9f5f3f95a0fecee27574",
+        "file_count": 86
+      }
+    },
+    {
+      "id": "7d3697a9-2bec-4c27-9300-2a466e4a90fe",
+      "from_version": "v1.10.3",
+      "to_version": "v1.10.4",
+      "level": "patch",
+      "summary": "修复新版 Claude Desktop 首次升级及维护在 InstallFirewall 阶段因 PowerShell StrictMode 下 if 表达式解包空/单元素数组导致 Count 属性缺失报错并持续回滚安全暂停的根因问题",
+      "verification": "Test-ClaudeFirewallBatch.ps1 17 项（含 Install-GuardFirewall 全量新建、新版 Desktop 混合升级、重复直连/代理规则、组名冲突与 Assert-CodePrepared 空批次回归）、Test-ClaudeCodePaths.ps1（7 项）、Test-ClaudeCodeCacheRepair.ps1（5 项）、Test-ClaudeCacheRepairBudget.ps1（37 项）、Test-ClaudeCacheRepairContext.ps1（21 项）、Test-ClaudeMaintenance.ps1（63 PS + 10 C#）、Test-ClaudeDesktopUpdate.ps1、Test-ClaudeLifecycle.ps1、Test-ClaudeSupervisorDecisions.ps1、Test-ClaudeNodePool.ps1（17 项）及 80 份 PowerShell 语法检查全部通过；候选与已安装 EXE 1.10.4.0 的版本门槛、原生版本窗口与 PS/C# 健康契约验证通过；共享代理、守护宿主/worker、RunId 及 9 份受保护文件哈希保持连续。待用户在界面点击“维护版本”完成同账号管理员 UAC 的 Desktop 19.9903.0.0 / Code 2.1.341 迁移与安全暂停解除。",
+      "recorded_at": "2026-12-11T12:40:31.5625221+08:00",
+      "completed_at": "2026-12-11T12:40:31.5625221+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "aa76d7453ecebecf491c6830a1c501c20e017c23a13afa79f307d81a795820f6",
+        "file_count": 86
+      }
+    },
+    {
+      "id": "1e1bddf0-7389-4cae-a304-4c0f8595417f",
+      "from_version": "v1.10.4",
+      "to_version": "v1.11.0",
+      "level": "minor",
+      "summary": "新增新版本部署验收通过后的自动旧版本全量清理能力（旧 MSIX 安装包、旧 Code 离线载荷、三处旧 Code 缓存目录、已失效旧防火墙规则与 firewall.json 瘦身及历史临时工件）并提供独立清理入口",
+      "verification": "Test-ClaudeOldVersionCleanup.ps1 19 项（含 SafetyHold 拒绝、DryRun 零变更、待装新版 MSIX 保护、非管理员平滑跳过防火墙、运行中旧进程跳过、现存文件防火墙规则零降级保留及 local_evidence 保护）、Test-ClaudeMaintenance.ps1（66 PS + 10 C#，含完成后触发 CleanupOldVersions 与安装前续跑跳过清理）、Test-ClaudeFirewallBatch.ps1（17 项）、Test-ClaudeDesktopUpdate.ps1（96 项）及 83 份 PowerShell 语法检查全部通过；候选与已安装 EXE 1.11.0.0 的版本门槛、原生版本窗口（13 项）与 PS/C# 健康契约验证通过；共享代理、专用代理、守护宿主/worker、RunId 及 8 份受保护文件哈希保持连续；现场完成本机旧版 MSIX/载荷/Code 缓存/临时工件实测清理与守护 Healthy 持续性核验。",
+      "recorded_at": "2026-12-11T13:05:35.3701770+08:00",
+      "completed_at": "2026-12-11T13:05:35.3701770+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "df2f2467cc810607f8e667e4b27830c6467d5b0cea1a40ca3cd0ca4d7e57a03c",
+        "file_count": 89
+      }
+    },
+    {
+      "id": "976d509b-8c13-4bca-a3f0-08947ccd2526",
+      "from_version": "v1.11.0",
+      "to_version": "v1.12.0",
+      "level": "minor",
+      "summary": "全面升级运行围栏（MSIX 辅助程序防火墙与连接巡检、进程级 TZ/LANG/遥测静默与 WebRTC/DNS 隔离、Xray routeOnly 嗅探）、核心巡检百倍提速（Win32 GetExtendedTcpTable + .NET NetworkInterface + 清理批量索引）、深度空间瘦身（.zst 单存 + 三缓存 NTFS 硬链接去重 + 日志 512KB 轮转）与无感交互（启动前静默自愈 + 剪贴板一步登录）",
+      "verification": "Test-ClaudeFenceAndSpeed.ps1（11 项）、Test-ClaudeOldVersionCleanup.ps1（21 项，含 .zst 单存、NTFS 硬链接去重、AuxiliaryPaths 规则保护与旧候选目录回收）、Test-ClaudeFirewallBatch.ps1（17 项）、Test-ClaudeNodePool.ps1（18 项，含 sniffing routeOnly 正反例）、Test-ClaudeProxyTracking.ps1（26 项）、Test-ClaudeHashRead.ps1、Test-ClaudeCodePaths.ps1（7 项）、Test-ClaudeCodeCacheRepair.ps1（5 项）、Test-ClaudeCacheRepairBudget.ps1（37 项）、Test-ClaudeCacheRepairContext.ps1（21 项）、Test-ClaudeMaintenance.ps1（66 PS + 10 C#）、Test-ClaudeDesktopUpdate.ps1（96 项）、Test-ClaudeDesktopUpdateWindow.ps1（79 项）、Test-ClaudeLifecycle.ps1（31 项）、Test-ClaudeSupervisorDecisions.ps1 及 84 份 PowerShell 语法检查全部通过；候选与已安装 EXE 1.12.0.0 版本门槛、原生版本窗口（13 项）与 PS/C# 健康契约验证通过；本机实测完整受控迁移、MSIX 辅助程序防火墙覆盖、空间瘦身、速度基准提升、守护 Healthy 与共享代理连续性均验证通过。",
+      "recorded_at": "2026-12-11T15:16:45.1906774+08:00",
+      "completed_at": "2026-12-11T15:16:45.1906774+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "c0a63abf691f23826f941a08a9e455802c04134e19e6b377cb85f0edcdd63d14",
+        "file_count": 90
       }
     }
   ],

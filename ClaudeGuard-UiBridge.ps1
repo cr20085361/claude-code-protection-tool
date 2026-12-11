@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('Start','Check','Login','Update','Diagnose','NetworkEnvCheck','NetworkEnvScore','NetworkEnvRuntimeWatch','NetworkEnvSetGate','NetworkEnvAutoFix','NetworkEnvEnablePolicy','NetworkEnvRestorePolicy','NetworkEnvLaunchSafeBrowser','NetworkEnvCliEnable','NetworkEnvCliClear','NetworkEnvCliTerminal')][string]$Action='Start',
     [string]$ResultFile,
@@ -241,7 +241,23 @@ try {
         $result.ActionId=$ActionId
     } elseif($Action -eq 'Start') {
         $m=Get-GuardMaintenanceSnapshot;if($m.Active -or $m.Interrupted -or ($m.Operation -and $m.Operation.RecoveryRequired)){throw 'MaintenanceInterrupted: 维护尚未结束，请先接续维护。'}
-        Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard-NetworkEnv.psm1') -Force; $riskGate=Get-NetworkEnvRiskScore -ProxyMode $ProxyMode; $result.RiskScore=$riskGate; if(-not $BypassRiskGate -and -not $riskGate.PassedGate){$null=Assert-NetworkEnvRiskGate -Baseline $riskGate.Baseline -ProxyMode $ProxyMode}; if($existing.Count) {
+        Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard-NetworkEnv.psm1') -Force
+        $riskGate=Get-NetworkEnvRiskScore -ProxyMode $ProxyMode
+        $autoHealedBeforeLaunch=$false
+        if(-not $BypassRiskGate -and -not $riskGate.PassedGate){
+            # 启动前遇可修复的网络风控扣分项先尝试静默自愈并即时复测，避免用户手动点击二次修复再重开。
+            try{
+                $heal=Invoke-NetworkEnvAutoFix -ProxyMode $ProxyMode
+                if($heal){
+                    $recheck=Get-NetworkEnvRiskScore -ProxyMode $ProxyMode
+                    if($recheck){$riskGate=$recheck}
+                    if($riskGate.PassedGate){$autoHealedBeforeLaunch=$true}
+                }
+            }catch{}
+        }
+        $result.RiskScore=$riskGate
+        if(-not $BypassRiskGate -and -not $riskGate.PassedGate){$null=Assert-NetworkEnvRiskGate -Baseline $riskGate.Baseline -ProxyMode $ProxyMode}
+        if($existing.Count) {
             Assert-GuardPolicy
             Assert-GuardFirewall
             Start-GuardProxy -DeadlineUtc $deadline

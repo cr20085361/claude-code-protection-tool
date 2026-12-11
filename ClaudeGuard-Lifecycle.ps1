@@ -1,4 +1,4 @@
-﻿# 计划任务、后台宿主和维护迁移共用的生命周期规则；仅由 ClaudeGuard.psm1 加载。
+# 计划任务、后台宿主和维护迁移共用的生命周期规则；仅由 ClaudeGuard.psm1 加载。
 function Get-GuardLifecycleValue($Object,[string]$Name,$Default=$null) {
     if($null -eq $Object){return $Default}
     if($Object -is [Collections.IDictionary]){if($Object.Contains($Name)){return $Object[$Name]};return $Default}
@@ -414,12 +414,16 @@ function Sync-GuardMaintenanceUiResult([string]$OperationId) {
         $result
     }
 }
-function Restore-GuardCodeMigrationPermissions($Backup) {
+function Restore-GuardCodeMigrationPermissions($Backup,[string[]]$ApprovedCandidatePaths=@()) {
     if(-not (Get-Command Set-CodeAccessOnlyAcl -ErrorAction SilentlyContinue)){Import-Module (Join-Path $script:Root 'ClaudeCodeGate.psm1')}
     $current=Get-GuardState
     $candidatePaths=@(Get-GuardLifecycleValue $Backup 'CandidateCodePaths' @())
+    $allowedCandidates=@(@($current.CodePaths)+@($ApprovedCandidatePaths)|Where-Object {-not [string]::IsNullOrWhiteSpace($_)}|Sort-Object -Unique)
+    $allowedRoots=@(@($current.CodeGate.Roots)+@($Backup.Deployment.CodeGate.Roots)|Where-Object {-not [string]::IsNullOrWhiteSpace($_)}|ForEach-Object {[IO.Path]::GetFullPath($_).TrimEnd('\')+'\'}|Sort-Object -Unique)
     foreach($path in $candidatePaths){
-        if($path -notin @($current.CodePaths)){throw 'Maintenance rollback candidate ACL path is not approved.'}
+        $full=[IO.Path]::GetFullPath($path)
+        $underRoot=@($allowedRoots|Where-Object {$full.StartsWith($_,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0
+        if($path -notin $allowedCandidates -or -not $underRoot -or [IO.Path]::GetFileName($full) -ine 'claude.exe'){throw 'Maintenance rollback candidate ACL path is not approved.'}
         if($path -notin @($Backup.Deployment.CodePaths) -and (Test-Path -LiteralPath $path)){
             $acl=[Security.AccessControl.FileSecurity]::new();$acl.SetAccessRuleProtection($false,$false)
             Set-CodeAccessOnlyAcl $path $acl
@@ -446,9 +450,33 @@ function Restore-GuardMaintenanceBackup($Operation) {
     $backup=Read-GuardJson $Operation.BackupFile
     if($backup.Deployment.UserSid -ne $d.UserSid -or $backup.Deployment.ProxyUrl -ne $d.ProxyUrl -or $backup.Deployment.ExpectedIp -ne $d.ExpectedIp){throw 'Maintenance recovery escaped the approved account/network boundary.'}
     if((Get-GuardLifecycleValue $backup.Deployment 'ProxyEngine' 'sing-box') -ne (Get-GuardLifecycleValue $d 'ProxyEngine' 'sing-box') -or ((Get-GuardExpectedIps $backup.Deployment|Sort-Object) -join ',') -ne ((Get-GuardExpectedIps $d|Sort-Object) -join ',')){throw 'Maintenance recovery changed the approved node pool.'}
+    # 先校验已审查候选阶段并预检候选路径，保证回滚在 deployment.json 已恢复旧基线时仍幂等可执行，
+    # 且校验失败时不会提前禁用后台守护计划任务。
+    $approvedCandidates=@()
+    $candidatePaths=@(Get-GuardLifecycleValue $backup 'CandidateCodePaths' @())
+    if($candidatePaths.Count){
+        $stageFile=Get-GuardLifecycleValue $Operation 'StageFile'
+        $stageHash=Get-GuardLifecycleValue $Operation 'StageHash'
+        $backupStageHash=Get-GuardLifecycleValue $backup 'StageHash'
+        if($stageFile -and $stageHash){
+            $stageFull=[IO.Path]::GetFullPath($stageFile)
+            if([IO.Path]::GetDirectoryName($stageFull) -ne (Get-GuardPath 'private') -or [IO.Path]::GetFileName($stageFull) -notmatch '^upgrade-stage-[0-9a-f]{32}\.json$' -or (Get-GuardHash $stageFull) -ne $stageHash){throw 'Maintenance recovery stage changed or escaped the private directory.'}
+            if($backupStageHash -and $backupStageHash -ne $stageHash){throw 'Maintenance recovery stage hash mismatch.'}
+            $stage=Read-GuardJson $stageFull
+            if($stage.Candidate.UserSid -ne $d.UserSid -or $stage.Candidate.ProxyUrl -ne $d.ProxyUrl -or $stage.Candidate.ExpectedIp -ne $d.ExpectedIp){throw 'Maintenance recovery stage escaped the approved account/network boundary.'}
+            $approvedCandidates=@($stage.Candidate.CodePaths)
+        }
+        $allowedCandidates=@(@($d.CodePaths)+@($approvedCandidates)|Where-Object {-not [string]::IsNullOrWhiteSpace($_)}|Sort-Object -Unique)
+        $allowedRoots=@(@($d.CodeGate.Roots)+@($backup.Deployment.CodeGate.Roots)|Where-Object {-not [string]::IsNullOrWhiteSpace($_)}|ForEach-Object {[IO.Path]::GetFullPath($_).TrimEnd('\')+'\'}|Sort-Object -Unique)
+        foreach($path in $candidatePaths){
+            $full=[IO.Path]::GetFullPath($path)
+            $underRoot=@($allowedRoots|Where-Object {$full.StartsWith($_,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0
+            if($path -notin $allowedCandidates -or -not $underRoot -or [IO.Path]::GetFileName($full) -ine 'claude.exe'){throw 'Maintenance rollback candidate ACL path is not approved.'}
+        }
+    }
     if($Operation.SupervisorSuspended){$null=Suspend-GuardSupervisorTask -State $d -TimeoutSeconds 30}
     Stop-GuardProxyEmergency
-    Restore-GuardCodeMigrationPermissions $backup
+    Restore-GuardCodeMigrationPermissions $backup $approvedCandidates
     Write-GuardJson (Get-GuardPath 'private\deployment.json') $backup.Deployment
     if($Operation.ProxyBackup){Copy-Item -LiteralPath $Operation.ProxyBackup -Destination (Get-GuardPath 'private\proxy.json')}
     if($Operation.TaskBackup){$null=Register-ScheduledTask -TaskName $backup.Deployment.Reliability.TaskName -TaskPath '\' -Xml (Get-Content -LiteralPath $Operation.TaskBackup -Raw) -Force}

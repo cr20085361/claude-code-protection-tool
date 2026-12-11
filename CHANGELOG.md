@@ -1,6 +1,46 @@
 # 更新记录
 
-当前版本 **v1.10.2 · 第 38 次源码迭代**。
+当前版本 **v1.12.0 · 第 42 次源码迭代**。
+
+## v1.12.0 (2026-12-11)
+
+围绕运行围栏、运行速度、磁盘占用与无感交互四项核心目标完成全面升级：
+
+- **更周全的防中国区/代理特征运行围栏**（`ClaudeGuard.psm1`、`ClaudeGuard-Runtime.psm1`、`ClaudeGuard-Supervisor-v2.ps1`、`Update-ClaudeGuard.ps1`）：
+  - 新增 `Get-GuardDesktopAuxiliaryExecutables` 与 `Get-GuardAuxiliaryPaths`，在迁移准备、防火墙安装/校验、运行时进程监控、保护性停止与旧版清理全链路纳入 MSIX 包内辅助联网程序（`cowork-svc.exe`、`github-mcp-server.exe`、`claude-ssh-broker.exe`、`claude-ssh-proxy.exe`、`chrome-native-host.exe` 等），消除辅助进程直连或回退共享代理盲区。
+  - `Start-GuardDesktop` 新增 Chromium 隔离参数 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost` 与 `--lang=en-US`；`New-GuardDesktopEnvironment` 按核准出口国家自动映射并注入进程级 `TZ`（默认 `America/Los_Angeles`，不修改 Windows 全局时区）、`LANG=en_US.UTF-8` 及 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`、`DISABLE_TELEMETRY=1`、`DISABLE_ERROR_REPORTING=1`。
+  - `New-GuardXrayNodePool` 为专用代理入口启用 `sniffing (http/tls, routeOnly=true)`，`Assert-GuardXrayNodePool` 同步校验 `routeOnly` 约束并向后兼容旧配置。
+- **核心巡检与清理百倍提速**（`ClaudeGuard.psm1`、`ClaudeGuard-Runtime.psm1`、`ClaudeGuard-Cleanup.psm1`）：
+  - 新增原生 Win32 `iphlpapi.dll::GetExtendedTcpTable` 实现 `Get-GuardTcpConnections`（`< 2 ms`），替换生产路径下耗时 ~6.7s/次的 CIM `Get-NetTCPConnection`，并在 `Assert-GuardCore` 以 `.NET NetworkInterface`（`< 5 ms`）替代 `Get-NetAdapter` CIM（自动识别并完整兼容隔离测试 mock）。
+  - `ClaudeGuard-Cleanup.psm1` 改用单次 `Get-NetFirewallApplicationFilter` `InstanceID` 哈希表批量索引，消除清理几十条规则时的逐条 CIM 管道开销。
+- **深度磁盘空间瘦身**（`ClaudeGuard.psm1`、`ClaudeGuard-Cleanup.psm1`、`Update-ClaudeGuard.ps1`、`ClaudeGuard-Supervisor-v2.ps1`）：
+  - 新增 `Resolve-GuardCodePayloadSource`（优先读 `.exe`，缺失时按需校验并临时解压 `.zst` 后自动清理），使清理模块可在 `.zst` 有效时安全移除 290 MB 常驻未压缩 `code-*.exe`。
+  - 新增 `Copy-GuardCodePayloadDeduplicated` 与 `ClaudeGuard-Cleanup.psm1` 同卷 NTFS 硬链接去重，使三处完全相同且 ACL 一致的 `claude.exe` 共享同一物理文件（额外释放 ~580 MB）；同步回收过期 `candidate-v*` 候选目录并将守护事件日志轮转阈值收敛至 512 KB。
+- **更少弹窗与多余点击**（`ClaudeGuard-UiBridge.ps1`、`ClaudeGuardLauncher.cs`）：
+  - `Action=Start` 在风控评分超门限时先自动静默执行 `Invoke-NetworkEnvAutoFix` 并即时复测，自愈通过则直接启动 Claude 无需用户二次点击；「登录链接」按钮检测剪贴板已有官方 `claude.ai` / `console.anthropic.com` 链接时一步直达隔离专用浏览器，免除模态确认框。
+
+## v1.11.0 (2026-12-11)
+
+新增新版本部署验收通过后的自动旧版本全量清理能力，释放历史安装包与旧缓存占用的数 GB 磁盘空间，并清除历史废弃防火墙规则以避免版本混淆及拖慢防火墙扫描：
+
+- **自动旧版本清理模块与独立入口**（`ClaudeGuard-Cleanup.psm1`、`Invoke-ClaudeGuardCleanup.ps1`）：在 `SafetyHold` 不存在且当前版本覆盖已核准的前提下，按五类边界安全清理：(1) 已安装或过期的 `private/desktop-package-*.msix`（保留仍在 `Downloading`/`Installing`/`PreparingProtection` 或目标版本高于当前已核准版本的 `Ready` 包）；(2) 旧版 `code-*.exe`、`code-*.zst` 与遗留 `official-code.exe`（保留当前已核准 `.exe` 载荷与 `.zst` 离线包）；(3) 三处本地 Code 缓存根目录下的旧版本目录及同版本旧哈希子目录（校验无重解析点、跳过运行中进程占用目录、保留根目录执行门禁 ACL）；(4) 管理员上下文下移除已不在磁盘存在的旧版 `ClaudeProGuard-v1` 孤立防火墙规则并同步精简 `private/firewall.json`（凡磁盘仍存在的程序规则与非本工具组规则绝不删除，零安全降级）；(5) 清理已过期的历史升级/维护/缓存修复临时碎片（严格保留活跃指针、最新已完成维护规范记录、配置与日志及 `.iteration-version.json` `local_evidence` 引用），并将结果写入 `evidence/old-version-cleanup.json`。
+- **接入版本迁移完成收尾阶段**（`Update-ClaudeGuard.ps1`、`Test-ClaudeMaintenance.ps1`）：在 `AwaitSupervisorReady` 全部核验通过且非 `-ContinueDesktopUpdate`（安装前预维护）时自动执行 `CleanupOldVersions` 阶段并将 `ClaudeGuard-Cleanup.psm1` 纳入 `ScriptHashes` 审查清单；清理异常仅记录诊断不回滚已核验的新版防护。
+- **全边界隔离回归测试**（`Test-ClaudeOldVersionCleanup.ps1`、`Test-ClaudeMaintenance.ps1`）：新增 19 项清理模块隔离回归（含 `SafetyHold` 拒绝、`-DryRun` 零变更、待装新版 MSIX 保护、非管理员平滑跳过防火墙、运行中旧进程保护、现存二进制规则零降级保留及 `local_evidence` 保护），并在维护回归中新增清理时机与安装前跳过断言（66 PS + 10 C#）。
+
+## v1.10.4 (2026-12-11)
+
+从根源修复新版 Claude Desktop（如 `19.9903.0.0`）升级及点击“维护版本”在 `InstallFirewall` 阶段反复报错 `The property 'Count' cannot be found on this object.` 并回滚进入 `SafetyHold` 的问题：
+
+- **修复 `Install-GuardFirewall` 在 `Set-StrictMode -Version Latest` 下的条件表达式数组解包缺陷**（`ClaudeGuard.psm1`、`ClaudeCodeGate.psm1`、`Update-ClaudeGuard.ps1`）：`v1.10.3` 引入规则哈希表预索引后，`$existingList=if($existingByName.ContainsKey($name)){@($existingByName[$name])}else{@()}` 与 `$proxyList=...` 在遇到尚未建立防火墙规则的新版 Desktop 路径时，PowerShell 管道会将 `else { @() }` 空数组解包为 `AutomationNull`/`$null`（且单元素分支会解包为标量），紧接着访问 `.Count` 立即在 `StrictMode` 下抛出 `The property 'Count' cannot be found on this object.` 并触发回滚和 `SafetyHold`。修复后改为 `@(if(...){...})` 强包裹保证恒为数组，并同步加固 `Repair-GuardDesktopCodeCache`、`Assert-CodePrepared` 与 `Update-ClaudeGuard.ps1` 中同模式规则数组传递。
+- **补齐 `Install-GuardFirewall` 批量新建与混合升级回归测试**（`Test-ClaudeFirewallBatch.ps1`）：此前防火墙批量测试仅覆盖 `Assert-GuardFirewall` 而未覆盖 `Install-GuardFirewall`；现新增 7 项隔离回归（全量新建规则、新版 Desktop 首次建规叠加既有路径单规则更新、重复直连/代理规则拦截、直连/代理规则组名冲突拦截、以及 `Assert-CodePrepared` 传入空规则数组不回退二次全量枚举），共 17 项均在 `Set-StrictMode -Version Latest` 下验证通过。
+
+## v1.10.3 (2026-12-10)
+
+修复 Desktop 升级后维护超时及维护恢复陷入永久 `Interrupted` 死锁的三项根因问题：
+
+- **消除防火墙规则重复全量枚举导致的升级超时与守护巡检慢**（`ClaudeGuard.psm1`、`ClaudeCodeGate.psm1`、`Update-ClaudeGuard.ps1`、`Test-ClaudeFirewallBatch.ps1`）：Windows CIM `Get-NetFirewallRule -PolicyStore ActiveStore` 单次查询耗时 7–10 秒；旧实现中 `Install-GuardFirewall` 执行约 25 次独立查询（耗时 ~227 秒）、`Repair-GuardDesktopCodeCache` 执行 16 次独立查询（耗时 ~127 秒）、`Assert-GuardFirewall` 在验证完后又经 `Assert-CodePrepared` 重复查询 3 次（耗时 35–49 秒），导致 `AdministratorCacheCheck` 在剩余 159 秒预算内于 `VerifyFirewall` 阶段超时失败，并加重日常守护 `healthy-safety-check-stale` 抖动。修复后全部改为同一轮次单次实时 `ActiveStore` 枚举复用（保持全部安全与精确规则核验语义不变，不跳过任何目标规则或执行门禁），并新增非 `-DesktopOnly` 批量校验回归断言。
+- **修复维护回滚非幂等导致的永久恢复死锁**（`ClaudeGuard-Lifecycle.ps1`、`Update-ClaudeGuard.ps1`、`Test-ClaudeMaintenance.ps1`）：旧版 `Restore-GuardCodeMigrationPermissions` 仅检查候选路径是否存在于当前 `deployment.json` 的 `CodePaths`；当 `deployment.json` 已恢复为旧基线（例如首次回滚完成后再次触发恢复，或在写新基线前中断）时必然抛出 `Maintenance rollback candidate ACL path is not approved.`，且 `Restore-GuardMaintenanceBackup` 在校验前已先禁用计划任务，导致守护停摆且每次点击“维护版本”均反复失败。修复后在暂停守护前先校验 `StageFile`/`StageHash` 与 `CandidateCodePaths` 的合法性及缓存根目录边界，使回滚完全幂等且校验失败时不再提前禁用守护任务。
+- **消除安装后维护已回滚时的重复二次回滚与错误原因丢失**（`ClaudeGuard-DesktopUpdate.psm1`、`Test-ClaudeDesktopUpdate.ps1`）：当 `Update-ClaudeGuard.ps1 -Install` 在安装后维护阶段失败且自身已干净完成回滚（`Status=Failed`、`RollbackRestored=true`、`RecoveryRequired=false`）时，`Invoke-ClaudeDesktopUpdateMaintenance` 完整透传原始失败原因，`Invoke-ClaudeDesktopUpdateInstallation` 识别已完成回滚而不再重复调用 `Restore-GuardMaintenanceBackup`（此前二次调用命中非幂等异常并被空 `catch{}` 吞掉，强行把状态覆写为 `Interrupted / RecoveryRequired=true`），若确需回滚且失败则保留真实回滚异常诊断。
 
 ## v1.10.2 (2026-12-04)
 

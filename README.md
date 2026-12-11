@@ -2,7 +2,15 @@
 
 面向 **Windows x64、Claude Desktop 及其本地 Code 会话**的桌面安全入口。项目提供专用代理、防火墙与执行门禁核验、后台守护、版本显示，以及官方 Desktop 和配套 Code 的受控更新。
 
-当前源码基线：**v1.10.2 · 第 38 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+当前源码基线：**v1.12.0 · 第 42 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+
+v1.12.0 围绕「更周全防检测围栏、更快速度、更小空间、更少弹窗」实施全面工程升级：(1) **运行围栏加固**：自动发现并把 MSIX 包内全部联网辅助程序（`cowork-svc.exe`、`github-mcp-server.exe`、`claude-ssh-broker.exe`、`claude-ssh-proxy.exe`、`chrome-native-host.exe` 等）纳入防火墙出站/共享代理阻断规则与运行时连接巡检；受保护 Desktop 启动注入 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost` 与 `--lang=en-US`，并按核准出口国家为进程树注入 `TZ`、`LANG=en_US.UTF-8` 及 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` / `DISABLE_TELEMETRY=1` / `DISABLE_ERROR_REPORTING=1`（不改动 Windows 全局时区）；专用 Xray 入口启用 `sniffing (http/tls, routeOnly)`；(2) **核心巡检百倍提速**：使用原生 Win32 `iphlpapi.dll::GetExtendedTcpTable`（`< 2 ms`）替代耗时 `~6.7s` 的 `Get-NetTCPConnection`，使用 `.NET NetworkInterface`（`< 5 ms`）替代 `Get-NetAdapter` CIM，清理模块改用单轮 `Get-NetFirewallApplicationFilter` 哈希表批量索引，守护每轮 `Policy`/`Runtime` 从 `18–25s` 压缩至亚秒级；(3) **深度空间瘦身**：清理阶段保留 `.zst` 离线压缩包并移除 290 MB 常驻未压缩 `.exe`（缓存修复按需校验解压），三处同卷 `claude.exe` 缓存通过 NTFS 硬链接共享物理存储（再省 ~580 MB），并压缩日志轮转至 512 KB 与回收旧候选目录；(4) **无感交互**：启动前遇可修复网络风控扣分项自动静默自愈并复测通过即直接打开 Claude，「登录链接」检测剪贴板官方链接一步直达专用浏览器免二次确认框。
+
+v1.11.0 新增新版本部署验收通过后的**自动旧版本全量清理**能力（`ClaudeGuard-Cleanup.psm1`、`Invoke-ClaudeGuardCleanup.ps1`、`Update-ClaudeGuard.ps1`）：当新版本 Desktop / 配套 Code 完成全部安全校验、守护恢复与双探针出口就绪（非安装前续跑且无 `SafetyHold`）后，自动清理已安装或过期的 `private/desktop-package-*.msix`、旧版 `code-*.exe/.zst` 离线载荷、三处本地 Code 缓存中的旧版本子目录（保持根目录执行门禁 ACL 与运行中进程保护）、目标文件已不存在的旧版 `ClaudeProGuard-v1` 孤立防火墙规则（并同步瘦身 `private/firewall.json`，现存文件规则绝不误删），以及已过期的历史升级/维护临时文件（严格保留当前已核准版本载荷、活跃更新/维护规范记录、最近一次已完成维护证据与 `.iteration-version.json` `local_evidence` 引用）；同步提供独立可预览的 `Invoke-ClaudeGuardCleanup.ps1`（支持 `-DryRun` / `-SkipFirewall`）随时释放空间并减少规则枚举开销。
+
+v1.10.4 修复新版 Claude Desktop 首次升级或新增程序路径在 `InstallFirewall` 阶段因 PowerShell `StrictMode` 下 `if (...) { ... } else { @() }` 空数组/单元素解包导致 `The property 'Count' cannot be found on this object.` 持续失败并回滚安全暂停的根因问题：`ClaudeGuard.psm1` 的 `Install-GuardFirewall`（及 `Repair-GuardDesktopCodeCache`）、`ClaudeCodeGate.psm1` 的 `Assert-CodePrepared` 与 `Update-ClaudeGuard.ps1` 统一将条件数组结果包裹于 `@(...)` 或显式赋值，彻底消除新版本建规及单规则匹配下的 StrictMode 异常；`Test-ClaudeFirewallBatch.ps1` 新增 7 项 `Install-GuardFirewall`（含全量新建、新版 Desktop 混合升级、重复规则及组名冲突）与 `Assert-CodePrepared` 空规则批次回归用例。
+
+v1.10.3 从根因修复升级与版本维护持续超时失败及回滚后永久中断死锁的三项连锁问题：`Install-GuardFirewall`、`Repair-GuardDesktopCodeCache`、`Assert-GuardFirewall` 与 `Assert-CodePrepared` 改为单轮 `ActiveStore` 批量实时枚举复用（消除每次升级与巡检重复 16–25 次全量扫描 Windows 防火墙存储造成的 226s/127s 超时与守护看门狗压力）；`Restore-GuardMaintenanceBackup` / `Restore-GuardCodeMigrationPermissions` 在暂停守护任务前即基于 `StageHash` 校验已审查候选路径并支持基线已恢复后的幂等重试（彻底消除 `Maintenance rollback candidate ACL path is not approved.` 恢复死锁）；`Invoke-ClaudeDesktopUpdateInstallation` 在安装后维护自身已完成回滚时不再重复触发二次回滚且完整保留原始维护失败原因。
 
 v1.10.2 修复专用代理单节点 `observatory` 30 秒自黑洞与守护过激终止叠加导致工作中的 Claude 意外退出的问题：`New-GuardXrayNodePool` 在单核准节点部署下取消 `gstatic.com` `observatory + block` 30 秒黑洞窗口并直接闭环路由至 `node-0`（保留 IPv6 拒绝、专用网卡绑定且无直连出站），多节点池保持 `approved-nodes` 闭环负载均衡并将探测间隔收敛至 15 秒；`Test-GuardEgress` 仅在双探针均网络失败时增加一次 1.5 秒短复测（出口 IP 漂移仍零重试即刻阻断）；`ClaudeGuard-Supervisor-v2.ps1` 在本地防火墙、策略与运行安全均完整生效的前提下，不再因瞬时 `UpstreamUnavailable` 终止运行中的 Claude 会话，并在连续第 3 次失败时自动刷新专用代理，出口漂移/运行违规/策略篡改/未核准升级/网卡断开仍即时拦截终止。
 
@@ -60,6 +68,9 @@ pwsh -NoProfile -File .\Test-ClaudeSupervisorHostUpgrade.ps1
 pwsh -NoProfile -File .\Test-ClaudeVersionInfo.ps1
 pwsh -NoProfile -File .\Test-ClaudeNodePool.ps1
 pwsh -NoProfile -File .\Test-ClaudeProxyTracking.ps1
+pwsh -NoProfile -File .\Test-ClaudeFirewallBatch.ps1
+pwsh -NoProfile -File .\Test-ClaudeOldVersionCleanup.ps1
+pwsh -NoProfile -File .\Test-ClaudeFenceAndSpeed.ps1
 pwsh -NoProfile -File .\Test-ClaudeIterationVersionFixtures.ps1
 pwsh -NoProfile -File .\Test-ClaudeNetworkEnv.ps1
 pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
@@ -82,6 +93,7 @@ pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
 | `ClaudeGuard-VersionInfo.psm1`、`Get-ClaudeVersionInfo.ps1` | 安装和运行版本观察、官方发布查询 |
 | `ClaudeGuard-DesktopUpdate.psm1`、`Invoke-ClaudeDesktopUpdate.ps1` | 官方包和配套 Code 下载核验、安装及维护接续 |
 | `Update-ClaudeGuard.ps1`、`Repair-ClaudeCodeContext-Admin.ps1`、`ClaudeGuard-CacheRepair.psm1` | 版本防护迁移、双上下文缓存检查、有限预算与阶段证据、备份及回滚恢复 |
+| `ClaudeGuard-Cleanup.psm1`、`Invoke-ClaudeGuardCleanup.ps1` | 新版本部署验收通过后的旧包/旧载荷/旧缓存/孤立防火墙规则自动清理与三缓存 NTFS 硬链接去重 |
 | `Read-DesktopCodeManifest.cjs`、`Expand-VerifiedCode.cjs` | 读取官方包内元数据、验证并解压配套 Code |
 
 入口与后台宿主的 Windows x64 离线程序包及 SHA256 校验文件见 [GitHub Releases](https://github.com/cr20085361/claude-code-protection-tool/releases)。安装文件后，按[部署说明](docs/DEPLOYMENT.md)完成当前机器的防护配置和验收。版本沿革见 [CHANGELOG.md](CHANGELOG.md) 和 [.iteration-version.json](.iteration-version.json)。[PUBLICATION.json](PUBLICATION.json) 保留首次 v1.3.0 公开同步的历史校验值。
@@ -98,41 +110,43 @@ pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
 
 ```mermaid
 flowchart LR
-  A["安全入口与风险评分"] --> B["健康与生命周期契约"]
-  B --> C["后台宿主与守护"]
-  C --> D["专用代理与固定出口"]
-  C --> E["防火墙、Code 权限与运行环境"]
-  A --> F["官方更新与缓存维护"]
+  A["安全入口与风险评分 (WinForms v1.12.0)"] --> B["健康与生命周期契约"]
+  B --> C["后台宿主与守护 (Win32 TCP / .NET NIC)"]
+  C --> D["专用 Xray 代理 (routeOnly 嗅探 / 固定出口)"]
+  C --> E["防火墙围栏 (Desktop + 8 辅助程序 + Code)"]
+  A --> F["官方更新、缓存维护与自动旧版清理"]
+  F --> H["空间瘦身 (.zst 单存 + NTFS 硬链接)"]
   C --> G["本机预览服务与独立 API"]
 ```
 
 ```mermaid
 flowchart TD
   A["打开安全入口"] --> B["风险评分与当次守护核验"]
-  B --> C{"检查通过"}
-  C -->|"通过"| D["启动并持续检查会话"]
-  C -->|"待核验或失败"| E["显示原因与恢复操作"]
+  B --> C{"风控与守护检查"}
+  C -->|"可修复风控超限"| K["静默自动防泄露修复并即时复测"]
+  K -->|"复测通过"| D["注入 TZ/LANG/WebRTC/DNS 围栏并启动"]
+  K -->|"仍超限"| E["显示原因与恢复操作"]
+  C -->|"直接通过"| D
+  C -->|"待核验或失败"| E
   D --> F["周期安全检查与双站出口核验"]
-  D --> G["核对本机预览连接两端、接受方向与进程身份"]
+  D --> G["核对主进程、辅助程序与本机预览连接"]
   G --> F
   F --> H{"本轮核验结果"}
   H -->|"通过"| D
   H -->|"上游瞬时不可达"| J["保留活跃会话并阻断新建启动，连续 3 次自动刷新代理"]
   J --> F
-  H -->|"网卡断开、代理退避或未核准升级"| I["保护性退出 Claude 与 Code（不锁定，恢复后可重开）"]
+  H -->|"网卡断开、代理退避或未核准升级"| I["保护性退出 Claude、辅助程序与 Code"]
   H -->|"出口漂移、环境违规或规则篡改"| E
 ```
 
 ```mermaid
 flowchart LR
-  A["v1.7.2 运行环境与启动确认"] --> B["v1.7.3 状态一致性"]
-  B --> C["v1.7.4 缓存维护与恢复预算"]
-  C --> D["v1.8.0 规则复核优化与评分时间"]
-  D --> E["v1.9.0 动态端口与本机网页预览"]
-  E --> F["v1.9.1 Python 探测重试与失败诊断"]
-  F --> G["v1.9.2 直接读取运行证据与备用解释器重试"]
-  G --> H["v1.9.3 取证超时隔离专用网络并保留会话"]
-  H --> I["v1.10.0 Normal 调度与原生读取及维护记录消解"]
-  I --> J["v1.10.1 Desktop 18.x 分块策略元数据兼容"]
-  J --> K["v1.10.2 消除单节点自黑洞与上游抖动保留活跃会话"]
+  A["v1.8.0 缓存维护修复与评分时间"] --> B["v1.9.0 动态端口与本机预览"]
+  B --> C["v1.10.0 Normal 调度与原生 PEB 读取"]
+  C --> D["v1.10.1 Desktop 18.x 分块策略兼容"]
+  D --> E["v1.10.2 消除单节点自黑洞"]
+  E --> F["v1.10.3 防火墙批量枚举与幂等回滚"]
+  F --> G["v1.10.4 修复新版建规 StrictMode 解包缺陷"]
+  G --> H["v1.11.0 部署后自动全量清理旧版本"]
+  H --> I["v1.12.0 全包辅助围栏、百倍提速、硬链接瘦身与静默自愈"]
 ```

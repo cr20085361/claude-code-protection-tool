@@ -1,5 +1,12 @@
 ﻿# 验证记录与边界
 
+## v1.12.0 运行围栏加固、百倍提速、深度空间瘦身与无感交互（2026-12-11）
+
+- 第 42 次源码迭代（衔接 `v1.10.3` 防火墙批量枚举与幂等回滚、`v1.10.4` 新版建规 StrictMode 数组解包根因修复与 `v1.11.0` 部署后自动旧版本清理）。
+- 运行围栏加固：自动发现 MSIX 同包内 8 个辅助程序（`cowork-svc.exe`、`github-mcp-server.exe`、`claude-ssh-broker.exe`、`claude-ssh-proxy.exe`、`chrome-native-host.exe`、`claude-make-data-folder.exe`、`claude-ssh-askpass.exe`、`OpenConsole.exe`）并统一纳入防火墙出站/共享代理阻断规则（现行 13 个程序共 39 条有效规则，0 条孤立旧规则）与运行时进程连接巡检；受保护 Desktop 启动参数新增 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost` 与 `--lang=en-US`；进程级环境按出口国家注入 `TZ`（默认 `America/Los_Angeles`，不改 Windows 全局时区）、`LANG=en_US.UTF-8` 及遥测静音变量；专用 Xray 入口启用 `sniffing (http/tls, routeOnly=true)`。
+- 速度与空间本机实测：原生 Win32 `GetExtendedTcpTable` 将全系统 TCP 读取压至 `1 ms`，`Get-GuardListener` 从 `6,738 ms` 降至 `26 ms`（259×），`Assert-GuardCore` 从 `6,259 ms` 降至 `1,864 ms`（3.4×），后台守护每轮 `Policy` 阶段从 `18–19 s` 降至 `3 s`，首轮就绪从 `93.85 s` 降至 `45 s`；`.zst` 单存 + 三缓存 NTFS 硬链接去重 + 历史旧包/旧缓存/72 条旧防火墙规则自动清理两轮累计释放 `5,047.93 MB`（约 `4.93 GB`），`private/` 从 `3,012.64 MB` 降至 `137.73 MB`（减少 `95.4%`）。
+- 隔离回归与交付核验：15 套隔离回归全通过（`Test-ClaudeFenceAndSpeed.ps1` 11 项、`Test-ClaudeOldVersionCleanup.ps1` 21 项、`Test-ClaudeFirewallBatch.ps1` 17 项、`Test-ClaudeNodePool.ps1` 18 项、`Test-ClaudeProxyTracking.ps1` 26 项、`Test-ClaudeHashRead.ps1`、`Test-ClaudeCodePaths.ps1` 7 项、`Test-ClaudeCodeCacheRepair.ps1` 5 项、`Test-ClaudeCacheRepairBudget.ps1` 37 项、`Test-ClaudeCacheRepairContext.ps1` 21 项、`Test-ClaudeMaintenance.ps1` 66 PS + 10 C#、`Test-ClaudeDesktopUpdate.ps1` 96 项、`Test-ClaudeDesktopUpdateWindow.ps1` 79 项、`Test-ClaudeLifecycle.ps1` 31 项、`Test-ClaudeSupervisorDecisions.ps1`）及 84 份 PowerShell 语法检查通过；候选与已安装 EXE（x64 `1.12.0.0`）通过版本台账、13 项原生窗口及 26 项双端健康契约；本机 Desktop `19.9903.0.0` / Code `2.1.341` 受控迁移完成，守护 `Healthy` 且共享代理全程连续。原始本机证据保留于 `private/`，不随公开仓库同步。
+
 ## v1.10.2 消除单节点自黑洞与上游瞬时不可达保留活跃会话（2026-12-04）
 
 - 根因：单核准节点部署下，`New-GuardXrayNodePool` 仍为唯一节点 `node-0` 挂载了每 30 秒探测 `gstatic.com/generate_204` 的 `observatory` 与 `fallbackTag="block"` 负载均衡；单次探测瞬时抖动即导致 `node-0` 被整轮拉黑 30 秒（所有请求命中 `[local -> block]` 返回 `curl exit=35`）。与此同时，`ClaudeGuard-Supervisor-v2.ps1` 在首次出口探测失败后 10 秒内快速复测，必然再次落入同一 30 秒黑洞窗口，并在连续第 2 次 `UpstreamUnavailable` 时直接调用 `Stop-SupervisorActiveSessions` 强杀正在工作的 Claude Desktop 与本地 Code，即使本地防火墙、固定代理策略、闭环代理配置与运行安全均完整生效且无任何直连/泄露路径。

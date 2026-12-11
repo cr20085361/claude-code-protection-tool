@@ -89,14 +89,14 @@ function New-GuardXrayNodePool($Nodes,[string]$InterfaceName,[int]$Port=10818) {
         # 仍保持 IPv6 拒绝、专用网卡绑定且无直连/freedom 出站。
         return [pscustomobject]@{
             log=@{loglevel='warning'}
-            inbounds=@(@{tag='local';listen='127.0.0.1';port=$Port;protocol='mixed';settings=@{auth='noauth';udp=$false}})
+            inbounds=@(@{tag='local';listen='127.0.0.1';port=$Port;protocol='mixed';settings=@{auth='noauth';udp=$false};sniffing=@{enabled=$true;destOverride=@('http','tls');routeOnly=$true}})
             outbounds=@($approved)+@(@{tag='block';protocol='blackhole'})
             routing=@{domainStrategy='AsIs';rules=@(@{type='field';ip=@('::/0');outboundTag='block'},@{type='field';network='tcp,udp';outboundTag='node-0'})}
         }
     }
     [pscustomobject]@{
         log=@{loglevel='warning'}
-        inbounds=@(@{tag='local';listen='127.0.0.1';port=$Port;protocol='mixed';settings=@{auth='noauth';udp=$false}})
+        inbounds=@(@{tag='local';listen='127.0.0.1';port=$Port;protocol='mixed';settings=@{auth='noauth';udp=$false};sniffing=@{enabled=$true;destOverride=@('http','tls');routeOnly=$true}})
         outbounds=@($approved)+@(@{tag='block';protocol='blackhole'})
         observatory=@{subjectSelector=@('node-');probeUrl='https://www.gstatic.com/generate_204';probeInterval='15s';enableConcurrency=$true}
         routing=@{domainStrategy='AsIs';rules=@(@{type='field';ip=@('::/0');outboundTag='block'},@{type='field';network='tcp,udp';balancerTag='approved-nodes'});balancers=@(@{tag='approved-nodes';selector=@('node-');fallbackTag='block';strategy=@{type='leastPing'}})}
@@ -110,6 +110,11 @@ function Assert-GuardXrayNodePool($Config,$State) {
     $canonical=New-GuardXrayNodePool $nodes $State.InterfaceName
     # Compare structural invariants independent of JSON property ordering; config hash covers every byte.
     if($Config.inbounds.Count -ne 1 -or $Config.inbounds[0].listen -ne '127.0.0.1' -or $Config.inbounds[0].port -ne 10818 -or $Config.inbounds[0].protocol -ne 'mixed' -or $Config.outbounds[-1].protocol -ne 'blackhole' -or $Config.outbounds[-1].tag -ne 'block'){throw 'Approved node pool listener or fallback changed.'}
+    if($Config.inbounds[0].PSObject.Properties['sniffing'] -and $null -ne $Config.inbounds[0].sniffing){
+        $sn=$Config.inbounds[0].sniffing
+        $overrides=@($sn.destOverride)
+        if(-not $sn.routeOnly -or @($overrides|Where-Object {$_ -notin @('http','tls')}).Count){throw 'Approved node pool sniffing policy changed.'}
+    }
     if($Config.routing.domainStrategy -ne 'AsIs' -or $Config.routing.rules.Count -ne 2 -or $Config.routing.rules[0].ip[0] -ne '::/0' -or $Config.routing.rules[0].outboundTag -ne 'block'){throw 'Approved node pool routing changed.'}
     $routeRule=$Config.routing.rules[1]
     $hasBalancers=$Config.routing.PSObject.Properties['balancers'] -and @($Config.routing.balancers).Count -gt 0
@@ -263,6 +268,69 @@ function Get-GuardCodeCacheRoots($Desktop) {
         (Join-Path $env:LOCALAPPDATA ('Claude-Data\'+$Desktop.Family.ToLowerInvariant()+'\claude-code'))
     )
 }
+function Get-GuardDesktopAuxiliaryExecutables([string]$DesktopPath) {
+    if([string]::IsNullOrWhiteSpace($DesktopPath) -or -not (Test-Path -LiteralPath $DesktopPath)){return @()}
+    $desktopFull=[IO.Path]::GetFullPath($DesktopPath)
+    $appDir=Split-Path $desktopFull -Parent
+    if(-not (Test-Path -LiteralPath $appDir)){return @()}
+    if((Get-Item -LiteralPath $appDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){return @()}
+    $exes=@(Get-ChildItem -LiteralPath $appDir -Recurse -File -Filter '*.exe' -Force -ErrorAction SilentlyContinue | Where-Object {
+        -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        -not ([IO.Path]::GetFullPath($_.FullName)).Equals($desktopFull,[StringComparison]::OrdinalIgnoreCase)
+    } | ForEach-Object { [IO.Path]::GetFullPath($_.FullName) } | Sort-Object -Unique)
+    $exes
+}
+function Get-GuardAuxiliaryPaths($State) {
+    if(-not $State -or -not $State.PSObject.Properties['AuxiliaryPaths']){return @()}
+    @($State.AuxiliaryPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+}
+function Copy-GuardCodePayloadDeduplicated([string]$SourcePath,[string]$DestinationPath,[string]$ExistingVerifiedPath=$null) {
+    # 同卷 NTFS 硬链接可使 3 处完全相同且 ACL 一致的 claude.exe 共享物理存储，失败自动回退普通复制。
+    $destFull=[IO.Path]::GetFullPath($DestinationPath)
+    $linked=$false
+    if(-not [string]::IsNullOrWhiteSpace($ExistingVerifiedPath) -and (Test-Path -LiteralPath $ExistingVerifiedPath)){
+        $existingFull=[IO.Path]::GetFullPath($ExistingVerifiedPath)
+        if(-not $existingFull.Equals($destFull,[StringComparison]::OrdinalIgnoreCase) -and ([IO.Path]::GetPathRoot($existingFull) -ieq [IO.Path]::GetPathRoot($destFull))){
+            if(-not ('ClaudeGuardHardLink' -as [type])){
+                Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ClaudeGuardHardLink {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
+}
+'@
+            }
+            if([ClaudeGuardHardLink]::CreateHardLink($destFull,$existingFull,[IntPtr]::Zero)){$linked=$true}
+        }
+    }
+    if(-not $linked){Copy-Item -LiteralPath $SourcePath -Destination $destFull -Force}
+    $linked
+}
+function Resolve-GuardCodePayloadSource($State) {
+    $payload=if($State.CodeGate.PSObject.Properties['PayloadPath'] -and -not [string]::IsNullOrWhiteSpace([string]$State.CodeGate.PayloadPath)){[string]$State.CodeGate.PayloadPath}else{Get-GuardPath 'private\official-code.exe'}
+    if(Test-Path -LiteralPath $payload){
+        if((Get-GuardHash $payload).ToLowerInvariant() -ne ([string]$State.CodeGate.PayloadHash).ToLowerInvariant()){throw 'Pinned Code source payload changed.'}
+        return [pscustomobject]@{Path=$payload;Temporary=$false}
+    }
+    if($State.CodeGate.PSObject.Properties['CompressedHash'] -and -not [string]::IsNullOrWhiteSpace([string]$State.CodeGate.CompressedHash)){
+        $compressed=Get-GuardPath ('private\code-'+$State.CodeGate.CompressedHash+'.zst')
+        if(Test-Path -LiteralPath $compressed){
+            if((Get-GuardHash $compressed).ToLowerInvariant() -ne ([string]$State.CodeGate.CompressedHash).ToLowerInvariant()){throw 'Pinned compressed Code archive changed.'}
+            $tempExe=Get-GuardPath ('private\code-expand-'+[guid]::NewGuid().ToString('N')+'.exe')
+            try{
+                $null=& node (Get-GuardPath 'Expand-VerifiedCode.cjs') $compressed $tempExe $State.CodeGate.CompressedHash
+                if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tempExe)){throw 'Verified Code decompression failed.'}
+                if((Get-GuardHash $tempExe).ToLowerInvariant() -ne ([string]$State.CodeGate.PayloadHash).ToLowerInvariant()){throw 'Decompressed Code payload hash mismatch.'}
+                return [pscustomobject]@{Path=$tempExe;Temporary=$true}
+            }catch{
+                if(Test-Path -LiteralPath $tempExe){Remove-Item -LiteralPath $tempExe -Force -ErrorAction SilentlyContinue}
+                throw
+            }
+        }
+    }
+    throw 'Pinned Code source payload is missing.'
+}
 function Repair-GuardDesktopCodeCache {
     # 仅补齐桌面上下文缺失的已核准载荷；已有目录/文件必须通过原门禁。
     if (-not (Test-GuardAdmin)) { throw 'Same-account administrator rights are required for Code cache deployment.' }
@@ -274,17 +342,30 @@ function Repair-GuardDesktopCodeCache {
     $relativeCode=if($d.PSObject.Properties['Reliability']){$d.CodeGate.Version+'\'+$d.CodeGate.CompressedHash.Substring(0,12)+'\claude.exe'}else{$d.CodeGate.Version+'\claude.exe'}
     $expectedPaths=@($expectedRoots|ForEach-Object {Join-Path $_ $relativeCode})
     if (@(Compare-Object @($expectedPaths|Sort-Object) @($d.CodePaths|Sort-Object)).Count) { throw 'Code binary paths differ from the approved deployment.' }
-    $payload=if($d.CodeGate.PSObject.Properties['PayloadPath']){$d.CodeGate.PayloadPath}else{Get-GuardPath 'private\official-code.exe'}
-    if ((Get-GuardHash $payload) -ne $d.CodeGate.PayloadHash) { throw 'Pinned Code source payload changed.' }
+    $payloadSource=Resolve-GuardCodePayloadSource $d
+    $payload=$payloadSource.Path
+    try{
     if ((Get-GuardHash $d.CodeGate.ArchivePath) -ne $d.CodeGate.ArchiveHash) { throw 'Desktop engine metadata changed; cache repair refused.' }
-    Assert-GuardFirewall -DesktopOnly
+    $fwContext=@{}
+    Assert-GuardFirewall -DesktopOnly -RuleSnapshot $fwContext
+    $activeRules=$null;if($fwContext.ContainsKey('Rules')){$activeRules=@($fwContext['Rules'])}
+    $firewallSnap=if($fwContext.ContainsKey('Snapshot')){$fwContext['Snapshot']}else{$null}
     Import-Module (Join-Path $script:Root 'ClaudeCodeGate.psm1')
     # 先完整预检，避免修复第一处后才发现第二处已有配置冲突。
     foreach($root in $expectedRoots) { if (Test-Path -LiteralPath $root) { Assert-CodeCacheGate $root } }
+    $primaryExisting=$null
     foreach($path in $expectedPaths) {
-        Assert-GuardRule $path
-        Assert-GuardSharedProxyBlock $path
-        if ((Test-Path -LiteralPath $path) -and (Get-GuardHash $path) -ne $d.CodeGate.PayloadHash) { throw 'Existing Code binary differs from the approved payload; repair refused.' }
+        if($null -ne $activeRules){
+            Assert-GuardRule $path $activeRules $firewallSnap
+            Assert-GuardSharedProxyBlock $path $activeRules
+        } else {
+            Assert-GuardRule $path
+            Assert-GuardSharedProxyBlock $path
+        }
+        if (Test-Path -LiteralPath $path) {
+            if ((Get-GuardHash $path) -ne $d.CodeGate.PayloadHash) { throw 'Existing Code binary differs from the approved payload; repair refused.' }
+            if (-not $primaryExisting) { $primaryExisting=$path }
+        }
     }
     $created=@()
     foreach($root in $expectedRoots) {
@@ -293,16 +374,21 @@ function Repair-GuardDesktopCodeCache {
         $versionDir=Split-Path $path -Parent
         if (-not (Test-Path -LiteralPath $path)) {
             New-Item -ItemType Directory -Path $versionDir -Force|Out-Null
-            Copy-Item -LiteralPath $payload -Destination $path
+            Copy-Item -LiteralPath $payload -Destination $path -Force
             [IO.File]::WriteAllText((Join-Path $versionDir '.verified'),$d.CodeGate.CompressedHash,[Text.UTF8Encoding]::new($false))
             Write-GuardJson (Join-Path $versionDir '.payload') @{sha256=$d.CodeGate.PayloadHash;size=(Get-Item -LiteralPath $path).Length}
         }
         # An existing verified payload may still inherit the cache's execution deny.
-        Protect-CodeBinary $path
+        if($null -ne $activeRules){Protect-CodeBinary $path $activeRules $firewallSnap}else{Protect-CodeBinary $path}
     }
     Test-CodeCacheGate
-    Assert-CodePrepared
+    if($null -ne $activeRules){Assert-CodePrepared $activeRules $firewallSnap}else{Assert-CodePrepared}
     Write-GuardJson (Get-GuardPath 'evidence\code-cache-desktop-repair.json') @{Time=(Get-Date -Format o);Success=$true;CreatedRoots=$created;CodeVersion=$d.CodeGate.Version;PayloadHash=$d.CodeGate.PayloadHash;UnknownExecutableBlocked=$true;CodeCoverage=$d.CodeCoverage}
+    }finally{
+        if($payloadSource -and $payloadSource.Temporary -and (Test-Path -LiteralPath $payloadSource.Path)){
+            Remove-Item -LiteralPath $payloadSource.Path -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 function Install-GuardDesktopUserPolicy([switch]$RepairCodeCache) {
     # 由交互式桌面用户令牌执行安装，并以该进程的回读作为验收依据。
@@ -363,10 +449,115 @@ function Test-GuardLoopbackAccept([int]$Port=10818) {
         $connect.Wait(500) -and $client.Connected
     }catch{$false}finally{$client.Dispose()}
 }
+function Get-GuardTcpConnections([int]$LocalPort=0) {
+    # 生产环境使用原生 Win32 GetExtendedTcpTable（< 2ms）替代耗时 ~6.7s 的 CIM Get-NetTCPConnection；
+    # 若测试夹具注入了本地脚本级 Get-NetTCPConnection mock，则优先调用夹具以保持隔离回归完全兼容。
+    $tcpCmd=Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue
+    if($tcpCmd -and $tcpCmd.ModuleName -ne 'NetTCPIP'){
+        if($LocalPort -gt 0){return @(Get-NetTCPConnection -LocalPort $LocalPort -ErrorAction Stop)}
+        return @(Get-NetTCPConnection -ErrorAction Stop)
+    }
+    if(-not ('ClaudeGuardNativeTcp' -as [type])){
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Runtime.InteropServices;
+public sealed class ClaudeGuardTcpRow {
+    public string LocalAddress;
+    public int LocalPort;
+    public string RemoteAddress;
+    public int RemotePort;
+    public string State;
+    public int OwningProcess;
+}
+public static class ClaudeGuardNativeTcp {
+    [DllImport("iphlpapi.dll")]
+    private static extern uint GetExtendedTcpTable(IntPtr table, ref uint size, bool order, uint family, int tableClass, uint reserved);
+    private static string StateName(int s) {
+        switch (s) {
+            case 1: return "Closed";
+            case 2: return "Listen";
+            case 3: return "SynSent";
+            case 4: return "SynReceived";
+            case 5: return "Established";
+            case 6: return "FinWait1";
+            case 7: return "FinWait2";
+            case 8: return "CloseWait";
+            case 9: return "Closing";
+            case 10: return "LastAck";
+            case 11: return "TimeWait";
+            case 12: return "DeleteTCB";
+            default: return s.ToString();
+        }
+    }
+    private static int DecodePort(int raw) { return ((raw & 255) << 8) | ((raw >> 8) & 255); }
+    public static ClaudeGuardTcpRow[] Read(int localPortFilter) {
+        var result = new List<ClaudeGuardTcpRow>();
+        foreach (uint family in new uint[] { 2, 23 }) {
+            uint size = 0;
+            uint code = GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, 5, 0);
+            if (code != 122 && code != 0) throw new InvalidOperationException("TCP table sizing failed: " + code);
+            if (size < 4) continue;
+            bool complete = false;
+            for (int attempt = 0; attempt < 5; attempt++) {
+                if (size < 4 || size > 67108864) throw new InvalidOperationException("Invalid TCP table size.");
+                int cap = (int)size;
+                IntPtr buf = Marshal.AllocHGlobal(cap);
+                try {
+                    code = GetExtendedTcpTable(buf, ref size, false, family, 5, 0);
+                    if (code == 122) continue;
+                    if (code != 0) throw new InvalidOperationException("TCP table read failed: " + code);
+                    int count = Marshal.ReadInt32(buf);
+                    int stride = (family == 2) ? 24 : 56;
+                    if (count < 0 || count > (cap - 4) / stride) throw new InvalidOperationException("Truncated TCP table.");
+                    for (int i = 0; i < count; i++) {
+                        IntPtr row = IntPtr.Add(buf, 4 + i * stride);
+                        int lport = DecodePort(Marshal.ReadInt32(row, (family == 2) ? 8 : 20));
+                        if (localPortFilter > 0 && lport != localPortFilter) continue;
+                        string laddr, raddr;
+                        int rport, stateVal, pid;
+                        if (family == 2) {
+                            stateVal = Marshal.ReadInt32(row, 0);
+                            laddr = new IPAddress((long)(uint)Marshal.ReadInt32(row, 4)).ToString();
+                            raddr = new IPAddress((long)(uint)Marshal.ReadInt32(row, 12)).ToString();
+                            rport = DecodePort(Marshal.ReadInt32(row, 16));
+                            pid = Marshal.ReadInt32(row, 20);
+                        } else {
+                            var lb = new byte[16]; Marshal.Copy(row, lb, 0, 16);
+                            laddr = new IPAddress(lb, (long)(uint)Marshal.ReadInt32(row, 16)).ToString();
+                            var rb = new byte[16]; Marshal.Copy(IntPtr.Add(row, 24), rb, 0, 16);
+                            raddr = new IPAddress(rb, (long)(uint)Marshal.ReadInt32(row, 40)).ToString();
+                            rport = DecodePort(Marshal.ReadInt32(row, 44));
+                            stateVal = Marshal.ReadInt32(row, 48);
+                            pid = Marshal.ReadInt32(row, 52);
+                        }
+                        result.Add(new ClaudeGuardTcpRow {
+                            LocalAddress = laddr, LocalPort = lport,
+                            RemoteAddress = raddr, RemotePort = rport,
+                            State = StateName(stateVal), OwningProcess = pid
+                        });
+                    }
+                    complete = true;
+                    break;
+                } finally { Marshal.FreeHGlobal(buf); }
+            }
+            if (!complete) throw new InvalidOperationException("TCP table kept changing.");
+        }
+        return result.ToArray();
+    }
+}
+'@
+    }
+    @([ClaudeGuardNativeTcp]::Read($LocalPort))
+}
 function Get-GuardListener {
     # 本机曾把同一监听端点报告为 0、Closed、FinWait1；State 不能作为存在性的依据。
     # 只保留无远端的端点，并实际验证接受连接；调用方仍核验地址和进程身份。
-    try{$rows=@(Get-NetTCPConnection -LocalPort 10818 -ErrorAction Stop)}
+    try{
+        $tcpCmd=Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue
+        $rows=if($tcpCmd -and $tcpCmd.ModuleName -ne 'NetTCPIP'){@(Get-NetTCPConnection -LocalPort 10818 -ErrorAction Stop)}elseif(Get-Command Get-GuardTcpConnections -ErrorAction SilentlyContinue){@(Get-GuardTcpConnections -LocalPort 10818)}else{@(Get-NetTCPConnection -LocalPort 10818 -ErrorAction Stop)}
+    }
     catch{if($_.CategoryInfo.Category -eq 'ObjectNotFound'){return};throw}
     $endpoints=@($rows|Where-Object {$_.RemotePort -eq 0 -and $_.RemoteAddress -in @('0.0.0.0','::')})
     if($endpoints.Count -and (Test-GuardLoopbackAccept)){$endpoints}
@@ -407,8 +598,14 @@ function Assert-GuardCore([switch]$ConfigurationOnly,$ProcessIdentity=$null) {
     if((Get-GuardLifecycleValue $d 'ProxyEngine' 'sing-box') -eq 'sing-box' -and $d.PSObject.Properties['Reliability'] -and $d.Reliability.PSObject.Properties['Ipv4Only'] -and $d.Reliability.Ipv4Only) {
         if($c.dns.strategy -ne 'ipv4_only' -or @($c.route.rules).Count -ne 2 -or $c.route.rules[0].ip_version -ne 6 -or $c.route.rules[0].action -ne 'reject' -or $c.route.rules[1].action -ne 'resolve' -or $c.route.rules[1].strategy -ne 'ipv4_only'){throw 'IPv4-only proxy invariant failed.'}
     }
-    $nic = Get-NetAdapter -Name $d.InterfaceName -ErrorAction Stop
-    if ($nic.Status -ne 'Up' -or $nic.InterfaceGuid.ToString() -ne $d.InterfaceGuid) { throw 'Bound physical interface unavailable or replaced.' }
+    $nicCmd=Get-Command Get-NetAdapter -ErrorAction SilentlyContinue
+    if($nicCmd -and $nicCmd.ModuleName -ne 'NetAdapter'){
+        $nic = Get-NetAdapter -Name $d.InterfaceName -ErrorAction Stop
+        if ($nic.Status -ne 'Up' -or $nic.InterfaceGuid.ToString() -ne $d.InterfaceGuid) { throw 'Bound physical interface unavailable or replaced.' }
+    } else {
+        $nic = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.Name -eq $d.InterfaceName })
+        if ($nic.Count -ne 1 -or $nic[0].OperationalStatus -ne [Net.NetworkInformation.OperationalStatus]::Up -or $nic[0].Id -ine $d.InterfaceGuid) { throw 'Bound physical interface unavailable or replaced.' }
+    }
     if($ConfigurationOnly){return}
     $listeners=@(Get-GuardListener)
     if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1') { throw 'Proxy absent or unexpected listeners.' }
@@ -509,6 +706,24 @@ function Test-GuardApiTransport {
     $http=[string]($code -join '')
     [pscustomobject]@{Time=(Get-Date -Format o);CurlExitCode=$exit;HttpStatus=$http;TlsTransportReached=($exit -eq 0 -and $http -match '^[1-5][0-9]{2}$');AccountAcceptanceTested=$false}
 }
+function Get-GuardTimezoneForCountry([string]$CountryCode) {
+    $cc=if([string]::IsNullOrWhiteSpace($CountryCode)){'US'}else{$CountryCode.Trim().ToUpperInvariant()}
+    switch($cc){
+        'US' {'America/Los_Angeles'}
+        'CA' {'America/Toronto'}
+        'GB' {'Europe/London'}
+        'UK' {'Europe/London'}
+        'DE' {'Europe/Berlin'}
+        'FR' {'Europe/Paris'}
+        'NL' {'Europe/Amsterdam'}
+        'JP' {'Asia/Tokyo'}
+        'SG' {'Asia/Singapore'}
+        'KR' {'Asia/Seoul'}
+        'AU' {'Australia/Sydney'}
+        'TW' {'Asia/Taipei'}
+        default {'America/Los_Angeles'}
+    }
+}
 function New-GuardDesktopEnvironment($State) {
     $environment=@{}
     foreach ($k in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
@@ -516,6 +731,19 @@ function New-GuardDesktopEnvironment($State) {
     }
     $environment['CLAUDE_CONFIG_DIR']=$State.ConfigDir
     $environment['DISABLE_AUTOUPDATER']='1'
+    $environment['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']='1'
+    $environment['DISABLE_TELEMETRY']='1'
+    $environment['DISABLE_ERROR_REPORTING']='1'
+    $country='US'
+    $egressFile=Get-GuardPath 'private\last-good-egress.json'
+    if(Test-Path -LiteralPath $egressFile){
+        try{
+            $eg=Read-GuardJson $egressFile
+            if($eg -and $eg.PSObject.Properties['CloudflareCountry'] -and -not [string]::IsNullOrWhiteSpace([string]$eg.CloudflareCountry)){$country=[string]$eg.CloudflareCountry}
+        }catch{}
+    }
+    $environment['TZ']=Get-GuardTimezoneForCountry $country
+    $environment['LANG']='en_US.UTF-8'
     foreach($key in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY')){$environment[$key]=$State.ProxyUrl}
     $environment['NO_PROXY']='localhost,127.0.0.1,::1'
     $environment['NODE_TLS_REJECT_UNAUTHORIZED']='1'
@@ -525,73 +753,98 @@ function Get-GuardRuleName([string]$Path) {
     $sha=[Security.Cryptography.SHA256]::Create()
     try { $hex=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Path.ToLowerInvariant()))).Replace('-',''); 'ClaudeProGuard-'+$hex.Substring(0,20) } finally { $sha.Dispose() }
 }
-function Assert-GuardRule([string]$Path) {
-    $r=Get-NetFirewallRule -PolicyStore ActiveStore -Name (Get-GuardRuleName $Path) -ErrorAction Stop
-    Confirm-DirectFirewallRule $r $Path
+function Assert-GuardRule([string]$Path,[object[]]$ActiveRules=$null,$Snapshot=$null) {
+    $name=Get-GuardRuleName $Path
+    $r=if($null -ne $ActiveRules){Select-UniqueFirewallRule $ActiveRules $name}else{Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction Stop}
+    Confirm-DirectFirewallRule $r $Path $Snapshot
 }
-function Confirm-DirectFirewallRule($r,[string]$Path) {
+function Confirm-DirectFirewallRule($r,[string]$Path,$Snapshot=$null) {
     $app=$r | Get-NetFirewallApplicationFilter -ErrorAction Stop
     $addr=$r | Get-NetFirewallAddressFilter
     $port=$r | Get-NetFirewallPortFilter
     if ($r.Enabled.ToString() -ne 'True' -or $r.Direction.ToString() -ne 'Outbound' -or $r.Action.ToString() -ne 'Block' -or $r.Profile.ToString() -ne 'Any' -or $app.Program -ne $Path -or $port.Protocol.ToString() -ne 'Any') { throw 'Firewall rule is incomplete or changed.' }
     $actual=@($addr.RemoteAddress | Sort-Object)
     # Windows may normalize ranges; compare to the persistent, system-normalized snapshot.
-    $snap=Read-GuardJson (Get-GuardPath 'private\firewall.json')
+    $snap=if($null -ne $Snapshot){$Snapshot}else{Read-GuardJson (Get-GuardPath 'private\firewall.json')}
     $s=@($snap.Rules | Where-Object { $_.Path -eq $Path -and $_.Name -eq (Get-GuardRuleName $Path) })
     if ($s.Count -ne 1 -or @(Compare-Object $actual @($s[0].RemoteAddress | Sort-Object)).Count) { throw 'Firewall address coverage changed.' }
 }
-function Install-GuardFirewall {
+function Install-GuardFirewall([hashtable]$RuleSnapshot=$null) {
     if (-not (Test-GuardAdmin)) { throw 'Administrator rights required to install firewall rules.' }
     $d=Get-GuardState
     $current=Get-GuardDesktop
     if ($current.Path -ne $d.Desktop.Path -or $current.Hash -ne $d.Desktop.Hash) { throw 'Desktop changed since preparation; review and reinitialize coverage.' }
-    $paths=@($d.Desktop.Path,(Get-GuardPath 'runtime\network-probe.exe')) + @($d.CodePaths)
-    $records=@()
+    $paths=@(@($d.Desktop.Path,(Get-GuardPath 'runtime\network-probe.exe')) + @($d.CodePaths) + @(Get-GuardAuxiliaryPaths $d) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+    # 一次性枚举既有规则，避免逐条按名称扫描防火墙存储导致安装阶段耗尽预算。
+    $existingRules=@(Get-NetFirewallRule -Name 'ClaudeProGuard*' -ErrorAction SilentlyContinue)
+    $existingByName=@{}
+    foreach($er in $existingRules){
+        if(-not $existingByName.ContainsKey($er.Name)){$existingByName[$er.Name]=@()}
+        $existingByName[$er.Name]+=@($er)
+    }
     foreach ($path in $paths) {
         $name=Get-GuardRuleName $path
-        $existing=Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+        $existingList=@(if($existingByName.ContainsKey($name)){$existingByName[$name]})
+        if($existingList.Count -gt 1){throw "Firewall rule missing or ambiguous: $name"}
+        $existing=if($existingList.Count -eq 1){$existingList[0]}else{$null}
         if ($existing -and $existing.Group -ne $script:Group) { throw 'Firewall rule name collision.' }
         if (-not $existing) {
             New-NetFirewallRule -Name $name -DisplayName ('Claude Pro guard: '+[IO.Path]::GetFileName($path)) -Group $script:Group -Direction Outbound -Action Block -Enabled True -Profile Any -Program $path -Protocol Any -RemoteAddress $script:RemoteRanges | Out-Null
         } else {
-            Set-NetFirewallRule -Name $name -Direction Outbound -Action Block -Enabled True -Profile Any -Program $path -Protocol Any -RemoteAddress $script:RemoteRanges | Out-Null
+            Set-NetFirewallRule -InputObject $existing -Direction Outbound -Action Block -Enabled True -Profile Any -Program $path -Protocol Any -RemoteAddress $script:RemoteRanges | Out-Null
         }
-        $r=Get-NetFirewallRule -Name $name
-        $records+=@{Name=$name;Path=$path;RemoteAddress=@(($r | Get-NetFirewallAddressFilter).RemoteAddress)}
         foreach($protocol in @('TCP','UDP')) {
             $proxyName='ClaudeProGuardProxy-'+$protocol+'-'+$name.Substring('ClaudeProGuard-'.Length)
-            $proxyRule=Get-NetFirewallRule -Name $proxyName -ErrorAction SilentlyContinue
+            $proxyList=@(if($existingByName.ContainsKey($proxyName)){$existingByName[$proxyName]})
+            if($proxyList.Count -gt 1){throw "Firewall rule missing or ambiguous: $proxyName"}
+            $proxyRule=if($proxyList.Count -eq 1){$proxyList[0]}else{$null}
             if($proxyRule -and $proxyRule.Group -ne $script:Group){throw 'Alternative proxy rule name collision.'}
             if($proxyRule){
-                Set-NetFirewallRule -Name $proxyName -Direction Outbound -Action Block -Enabled True -Profile Any -Program $path -Protocol $protocol -RemoteAddress @('127.0.0.0/8') -RemotePort @('10808','10813') | Out-Null
+                Set-NetFirewallRule -InputObject $proxyRule -Direction Outbound -Action Block -Enabled True -Profile Any -Program $path -Protocol $protocol -RemoteAddress @('127.0.0.0/8') -RemotePort @('10808','10813') | Out-Null
             }else{
                 New-NetFirewallRule -Name $proxyName -DisplayName 'Claude Pro: block shared proxy' -Group $script:Group -Direction Outbound -Action Block -Enabled True -Profile Any -Program $path -Protocol $protocol -RemoteAddress @('127.0.0.0/8') -RemotePort @('10808','10813') | Out-Null
             }
+        }
+    }
+    # 写入后对 ActiveStore 做一次实时枚举，同步提取规范化地址范围并校验全部目标规则。
+    $activeRules=@(Get-NetFirewallRule -PolicyStore ActiveStore -Name 'ClaudeProGuard*' -ErrorAction Stop)
+    $records=@()
+    foreach ($path in $paths) {
+        $name=Get-GuardRuleName $path
+        $r=Select-UniqueFirewallRule $activeRules $name
+        $records+=@{Name=$name;Path=$path;RemoteAddress=@(($r | Get-NetFirewallAddressFilter).RemoteAddress)}
+        foreach($protocol in @('TCP','UDP')) {
+            $proxyName='ClaudeProGuardProxy-'+$protocol+'-'+$name.Substring('ClaudeProGuard-'.Length)
             $records+=@{Name=$proxyName;Path=$path;Purpose='shared-proxy-block';RemoteAddress=@('127.0.0.0/8')}
         }
     }
     Write-GuardJson (Get-GuardPath 'private\firewall.json') @{Created=(Get-Date -Format o);Rules=$records;RequestedRanges=$script:RemoteRanges}
-    foreach ($path in $paths) { Assert-GuardRule $path }
+    $snap=Read-GuardJson (Get-GuardPath 'private\firewall.json')
+    if($null -ne $RuleSnapshot){$RuleSnapshot['Rules']=$activeRules;$RuleSnapshot['Snapshot']=$snap}
+    foreach ($path in $paths) { Assert-GuardRule $path $activeRules $snap }
     $d.FirewallInstalled=$true
     Write-GuardJson (Get-GuardPath 'private\deployment.json') $d
 }
-function Assert-GuardFirewall([switch]$DesktopOnly) {
+function Assert-GuardFirewall([switch]$DesktopOnly,[hashtable]$RuleSnapshot=$null) {
     $d=Get-GuardState
     foreach ($p in Get-NetFirewallProfile -PolicyStore ActiveStore) { if ($p.Enabled.ToString() -ne 'True') { throw 'A firewall profile is disabled.' } }
     $current=Get-GuardDesktop
     if ($current.Path -ne $d.Desktop.Path -or $current.Version -ne $d.Desktop.Version -or $current.Hash -ne $d.Desktop.Hash) { throw 'Desktop updated; this version is not approved. Do not launch until coverage is refreshed.' }
-    $paths=@($current.Path)
+    $paths=@($current.Path) + @(Get-GuardAuxiliaryPaths $d)
     if (-not $DesktopOnly) {
         if ($d.CodeCoverage -notin @('prepared','verified') -or @($d.CodePaths).Count -eq 0) { throw 'Actual local Code runtime coverage is not verified. Pro launcher is locked.' }
         $paths+=@($d.CodePaths)
     }
+    $paths=@($paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
     # One live ActiveStore enumeration per invocation. Select by exact name before
     # obtaining filters from each concrete rule object; never reuse a previous round.
+    $snap=Read-GuardJson (Get-GuardPath 'private\firewall.json')
     $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -Name 'ClaudeProGuard*' -ErrorAction Stop)
+    if($null -ne $RuleSnapshot){$RuleSnapshot['Rules']=$rules;$RuleSnapshot['Snapshot']=$snap}
     foreach($path in $paths){
         $name=Get-GuardRuleName $path
         $direct=Select-UniqueFirewallRule $rules $name
-        Confirm-DirectFirewallRule $direct $path
+        Confirm-DirectFirewallRule $direct $path $snap
         foreach($protocol in 'TCP','UDP'){
             $proxyName='ClaudeProGuardProxy-'+$protocol+'-'+$name.Substring('ClaudeProGuard-'.Length)
             $proxyRule=Select-UniqueFirewallRule $rules $proxyName
@@ -600,7 +853,7 @@ function Assert-GuardFirewall([switch]$DesktopOnly) {
     }
     if(-not $DesktopOnly){
         Import-Module (Join-Path $script:Root 'ClaudeCodeGate.psm1')
-        Assert-CodePrepared
+        Assert-CodePrepared $rules $snap
     }
 }
 function Select-UniqueFirewallRule($Rules,[string]$Name) {
@@ -608,10 +861,11 @@ function Select-UniqueFirewallRule($Rules,[string]$Name) {
     if($matches.Count -ne 1){throw "Firewall rule missing or ambiguous: $Name"}
     $matches[0]
 }
-function Assert-GuardSharedProxyBlock([string]$Path) {
+function Assert-GuardSharedProxyBlock([string]$Path,[object[]]$ActiveRules=$null) {
     foreach($protocol in @('TCP','UDP')) {
         $name=Get-GuardRuleName $Path
-        $r=Get-NetFirewallRule -PolicyStore ActiveStore -Name ('ClaudeProGuardProxy-'+$protocol+'-'+$name.Substring('ClaudeProGuard-'.Length)) -ErrorAction Stop
+        $proxyName='ClaudeProGuardProxy-'+$protocol+'-'+$name.Substring('ClaudeProGuard-'.Length)
+        $r=if($null -ne $ActiveRules){Select-UniqueFirewallRule $ActiveRules $proxyName}else{Get-NetFirewallRule -PolicyStore ActiveStore -Name $proxyName -ErrorAction Stop}
         Confirm-ProxyFirewallRule $r $Path $protocol
     }
 }
@@ -633,7 +887,7 @@ function Get-GuardDesktopNetwork([int]$ProcessId) {
         return [pscustomobject]@{Time=(Get-Date -Format o);Pid=$ProcessId;Initializing=$true;ExpectedProxyObserved=$false;UnexpectedConnections=@();Connections=@()}
     }
     if($main[0].CommandLine -notmatch '--proxy-server=http://127.0.0.1:10818'){throw 'Protected Desktop fixed proxy argument is missing.'}
-    $connections=@(Get-NetTCPConnection -ErrorAction SilentlyContinue|Where-Object {$_.OwningProcess -in @($processes.ProcessId) -and $_.State -in 'Established','SynSent'}|Select-Object OwningProcess,@{n='State';e={$_.State.ToString()}},RemoteAddress,RemotePort)
+    $connections=@((Get-GuardTcpConnections)|Where-Object {$_.OwningProcess -in @($processes.ProcessId) -and $_.State -in 'Established','SynSent'}|Select-Object OwningProcess,@{n='State';e={$_.State.ToString()}},RemoteAddress,RemotePort)
     $unexpected=@($connections|Where-Object {($_.RemoteAddress -ne '::1' -and $_.RemoteAddress -notlike '127.*' -and $_.RemoteAddress -notlike '::ffff:127.*') -or $_.RemotePort -in @(10808,10813)})
     $network=@($processes|Where-Object {$_.CommandLine -match 'network.mojom.NetworkService'})
     $fixed=@($connections|Where-Object {$_.OwningProcess -in @($network.ProcessId) -and $_.RemoteAddress -eq '127.0.0.1' -and $_.RemotePort -eq 10818 -and $_.State -eq 'Established'})
@@ -664,7 +918,14 @@ function Start-GuardDesktop([datetime]$DeadlineUtc=[datetime]::MaxValue) {
     # Process-only environment: do not modify global/user environment or the ordinary CLI.
     $environment=New-GuardDesktopEnvironment $d
     # Separate log files prevent a long-lived Desktop from keeping the launcher's JSON pipes open.
-    $arguments=@(('--proxy-server='+$d.ProxyUrl),'--proxy-bypass-list=localhost;127.0.0.1;[::1]','--disable-quic')
+    $arguments=@(
+        ('--proxy-server='+$d.ProxyUrl),
+        '--proxy-bypass-list=localhost;127.0.0.1;[::1]',
+        '--disable-quic',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost',
+        '--lang=en-US'
+    )
     $proc=Start-Process -FilePath $d.Desktop.Path -WorkingDirectory $script:Root -ArgumentList $arguments -Environment $environment -WindowStyle Normal -PassThru -RedirectStandardOutput (Get-GuardPath 'private\desktop.stdout.log') -RedirectStandardError (Get-GuardPath 'private\desktop.stderr.log')
     Write-GuardJson (Get-GuardPath 'evidence\last-launch.json') @{Time=(Get-Date -Format o);Pid=$proc.Id;ProcessStart=$proc.StartTime.ToUniversalTime().ToString('o');Path=$d.Desktop.Path;ConfigDir=$d.ConfigDir;Proxy=$d.ProxyUrl;Egress=$egress;Mode='pro-local-code';RealCodeSessionVerified=(Test-GuardLocalCodeAcceptance)}
     try {

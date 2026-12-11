@@ -10,11 +10,11 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.10.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.10.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.12.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.12.0.0")]
 
 public sealed class ClaudeGuardWindow : Form {
-    public const string BuildVersion="v1.10.2";
+    public const string BuildVersion="v1.12.0";
     static readonly Color CanvasBg=Color.FromArgb(244,246,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
@@ -216,6 +216,22 @@ public sealed class ClaudeGuardWindow : Form {
         maintenance.Click+=async delegate { await RunAction("Update"); };
         report.Click+=delegate { Process.Start(new ProcessStartInfo(Path.Combine(root,"一键使用说明.txt")){UseShellExecute=true}); };
         login.Click+=async delegate {
+            string clipUrl=null;
+            try{
+                if(Clipboard.ContainsText()){
+                    string candidate=Clipboard.GetText().Trim();
+                    Uri uri;
+                    if(Uri.TryCreate(candidate,UriKind.Absolute,out uri) && uri.Scheme=="https" &&
+                       (uri.Host.Equals("claude.ai",StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".claude.ai",StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("console.anthropic.com",StringComparison.OrdinalIgnoreCase))){
+                        clipUrl=candidate;
+                    }
+                }
+            }catch{}
+            if(!String.IsNullOrEmpty(clipUrl)){
+                File.WriteAllText(Path.Combine(root,"private","login-link.json"),json.Serialize(new {Url=clipUrl}));
+                await RunAction("Login");
+                return;
+            }
             using(var prompt=new Form {Text="专用登录浏览器",ClientSize=new Size(488,150),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=CanvasBg,Font=new Font("Microsoft YaHei UI",9.5f)}){
                 var label=new Label{Text="粘贴 Claude 提供的官方登录链接或邮件登录链接：",AutoSize=true,Location=new Point(16,18),BackColor=CanvasBg};
                 var input=new TextBox{Location=new Point(16,50),Width=452};
