@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -10,17 +11,201 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.13.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.13.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.13.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.13.2.0")]
 
-public sealed class ClaudeGuardWindow : Form {
-    public const string BuildVersion="v1.13.1";
+// The launcher is a single .NET Framework EXE. Opt in before the first HWND,
+// without relying on a machine setting or an adjacent .exe.config file.
+public class GuardDpiForm : Form {
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern int GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool AdjustWindowRectExForDpi([In,Out] int[] rect,int style,bool menu,int exStyle,int dpi);
+    public static void EnableNativeDpi() {
+        try { if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return; } // Per-monitor v2
+        catch(EntryPointNotFoundException) { }
+        SetProcessDPIAware();
+    }
+
+    // All measurements are based on the original 96-DPI layout. Never scale
+    // already rounded bounds or let WinForms apply a second scaling pass.
+    sealed class Metric {
+        public Control Control;
+        public Rectangle Bounds;
+        public string Face;
+        public float Points;
+        public FontStyle Style;
+        public int[] Columns;
+    }
+    readonly List<Metric> metrics=new List<Metric>();
+    // Labels can still be painting or measuring an inherited font during a
+    // monitor transition. Keep one instance per face/size/style for the form
+    // lifetime, including when a monitor is revisited.
+    readonly Dictionary<Tuple<string,float,FontStyle>,Font> fonts=new Dictionary<Tuple<string,float,FontStyle>,Font>();
+    Size designSize;
+    int layoutDpi;
+    bool layoutReady, dpiQueued;
+    readonly System.Windows.Forms.Timer settle=new System.Windows.Forms.Timer {Interval=120};
+    protected int Px(int value) { return (value*(layoutDpi==0?96:layoutDpi)+48)/96; }
+    public GuardDpiForm() {
+        AutoScaleMode=AutoScaleMode.None;
+        settle.Tick+=delegate {
+            settle.Stop();
+            if(IsDisposed || Disposing || !IsHandleCreated || WindowState!=FormWindowState.Normal)return;
+            // A pending native move may restore the rounded outer rectangle
+            // after layout. Correct it once, without polling or resizing loops.
+            var work=Screen.FromHandle(Handle).WorkingArea;
+            if(CurrentDpi()!=layoutDpi)ApplyLayoutDpi(CurrentDpi(),work);
+            var size=WindowSizeFor(AutoScrollMinSize,layoutDpi);
+            Size=new Size(Math.Min(size.Width,work.Width),Math.Min(size.Height,work.Height));
+        };
+    }
+    void Remember(Control control) {
+        var item=new Metric {Control=control,Bounds=control.Bounds};
+        // Two 9.5pt fonts can be equal even though the label owns its font.
+        // Only a shared instance will inherit the parent's new pixel size.
+        if(control==this || !Object.ReferenceEquals(control.Font,control.Parent.Font)) {
+            item.Face=control.Font.Name;
+            item.Points=control.Font.SizeInPoints;
+            item.Style=control.Font.Style;
+        }
+        var list=control as ListView;
+        if(list!=null) {
+            item.Columns=new int[list.Columns.Count];
+            for(int i=0;i<item.Columns.Length;i++)item.Columns[i]=list.Columns[i].Width;
+        }
+        metrics.Add(item);
+        // Composite native controls manage their own internal children.
+        if(control==this || control is Panel)
+            foreach(Control child in control.Controls)Remember(child);
+    }
+    int CurrentDpi() {
+        try { return GetDpiForWindow(Handle); }
+        catch(EntryPointNotFoundException) { using(var g=CreateGraphics())return (int)g.DpiX; }
+    }
+    Size WindowSizeFor(Size client,int dpi) {
+        // ClientSize on legacy WinForms adds the primary screen's caption
+        // even on another monitor. Measure the frame for this HWND instead.
+        var r=new[]{0,0,client.Width,client.Height};
+        var cp=CreateParams;
+        const int scrollStyles=0x00300000;
+        try {
+            if(AdjustWindowRectExForDpi(r,cp.Style & ~scrollStyles,false,cp.ExStyle,dpi))
+                return new Size(r[2]-r[0],r[3]-r[1]);
+        } catch(EntryPointNotFoundException) { }
+        return SizeFromClientSize(client);
+    }
+    protected override void OnLoad(EventArgs e) {
+        if(metrics.Count==0) {
+            designSize=AutoScrollMinSize.IsEmpty?ClientSize:AutoScrollMinSize;
+            Remember(this);
+            layoutReady=true;
+            ApplyLayoutDpi(CurrentDpi(),Screen.FromControl(this).WorkingArea);
+            if(StartPosition==FormStartPosition.CenterScreen)CenterToScreen();
+            if(StartPosition==FormStartPosition.CenterParent)CenterToParent();
+        }
+        base.OnLoad(e);
+    }
+    protected void ApplyLayoutDpi(int dpi,Rectangle work) {
+        if(dpi<=0 || metrics.Count==0)return;
+        layoutDpi=dpi;
+        SuspendLayout();
+        try {
+            AutoScrollPosition=Point.Empty;
+            AutoScrollMinSize=Size.Empty;
+            AutoScroll=false;
+            var target=new Size(Px(designSize.Width),Px(designSize.Height));
+            var size=WindowSizeFor(target,CurrentDpi());
+            Size=new Size(Math.Min(size.Width,work.Width),Math.Min(size.Height,work.Height));
+            foreach(var item in metrics) {
+                var c=item.Control;
+                if(item.Face!=null) {
+                    var key=Tuple.Create(item.Face,item.Points*dpi/72f,item.Style);
+                    Font font;
+                    if(!fonts.TryGetValue(key,out font)) {
+                        font=new Font(key.Item1,key.Item2,key.Item3,GraphicsUnit.Pixel);
+                        fonts.Add(key,font);
+                    }
+                    c.Font=font;
+                }
+                if(c==this)continue;
+                var b=item.Bounds;
+                c.Bounds=Rectangle.FromLTRB(Px(b.Left),Px(b.Top),Px(b.Right),Px(b.Bottom));
+                if(item.Columns!=null) {
+                    var list=(ListView)c;
+                    for(int i=0;i<item.Columns.Length;i++)list.Columns[i].Width=Px(item.Columns[i]);
+                }
+            }
+            AutoScrollMinSize=target;
+        } finally { ResumeLayout(true); }
+        Invalidate(true);
+    }
+    protected override void OnResizeEnd(EventArgs e) {
+        base.OnResizeEnd(e);
+        if(layoutReady && !IsDisposed && !Disposing) {
+            settle.Stop();
+            settle.Start();
+        }
+    }
+    protected override void WndProc(ref Message m) {
+        const int WM_DPICHANGED=0x02E0, WM_GETDPISCALEDSIZE=0x02E4;
+        // Scale content, not the title bar and frame. The native drag loop
+        // otherwise reuses a rounded outer size after the mouse is released.
+        if(m.Msg==WM_GETDPISCALEDSIZE && layoutReady && m.LParam!=IntPtr.Zero) {
+            int dpi=(int)(m.WParam.ToInt64()&65535);
+            if(dpi>0) {
+                var client=new Size((designSize.Width*dpi+48)/96,(designSize.Height*dpi+48)/96);
+                var size=WindowSizeFor(client,dpi);
+                Marshal.WriteInt32(m.LParam,0,size.Width);
+                Marshal.WriteInt32(m.LParam,4,size.Height);
+                m.Result=new IntPtr(1);
+                return;
+            }
+        }
+        if(m.Msg==WM_DPICHANGED && layoutReady && m.LParam!=IntPtr.Zero) {
+            // A resize can synchronously deliver another WM_DPICHANGED while
+            // fonts are being replaced. Finish that pass before reflowing.
+            var suggested=Rectangle.FromLTRB(Marshal.ReadInt32(m.LParam,0),Marshal.ReadInt32(m.LParam,4),
+                                             Marshal.ReadInt32(m.LParam,8),Marshal.ReadInt32(m.LParam,12));
+            if(!dpiQueued) {
+                dpiQueued=true;
+                BeginInvoke(new Action(delegate {
+                    dpiQueued=false;
+                    if(IsDisposed || Disposing || !IsHandleCreated)return;
+                    var work=Screen.FromHandle(Handle).WorkingArea;
+                    ApplyLayoutDpi(CurrentDpi(),work);
+                    settle.Stop();
+                    settle.Start();
+                    if(WindowState==FormWindowState.Normal && work.IntersectsWith(Bounds))
+                        Location=new Point(Math.Max(work.Left,Math.Min(Left,work.Right-Width)),
+                                           Math.Max(work.Top,Math.Min(Top,work.Bottom-Height)));
+                }));
+            }
+            Bounds=suggested;
+            m.Result=IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+    protected override void Dispose(bool disposing) {
+        if(disposing)settle.Dispose();
+        base.Dispose(disposing);
+        if(disposing) {
+            foreach(var font in fonts.Values)font.Dispose();
+            fonts.Clear();
+            metrics.Clear();
+        }
+    }
+}
+
+public sealed class ClaudeGuardWindow : GuardDpiForm {
+    public const string BuildVersion="v1.13.2";
     static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
     static readonly Color TextPrimary=Color.FromArgb(15,23,42);
     static readonly Color TextSecondary=Color.FromArgb(71,85,105);
-    static readonly Color TextMuted=Color.FromArgb(100,116,139);
+    static readonly Color TextMuted=Color.FromArgb(80,98,119);
     static readonly Color BrandTeal=Color.FromArgb(0,108,102);
     static readonly Color BrandIndigo=Color.FromArgb(0,103,123);
     static readonly Color NeutralBtnBg=Color.FromArgb(239,244,246);
@@ -116,12 +301,23 @@ public sealed class ClaudeGuardWindow : Form {
         public ActionButton() {
             SizeChanged+=delegate {
                 if(Width<3 || Height<3)return;
-                using(var outline=CreateRoundRectPath(new Rectangle(0,0,Width,Height),8)) {
+                using(var outline=CreateRoundRectPath(new Rectangle(0,0,Width,Height),Math.Max(4,Height/5))) {
                     var previous=Region;
                     Region=new Region(outline);
                     if(previous!=null)previous.Dispose();
                 }
             };
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            if(Enabled || SystemInformation.HighContrast || BackColor!=BrandTeal) {
+                base.OnPaint(e);
+                return;
+            }
+            // The standard disabled button puts dark gray text on dark teal.
+            e.Graphics.Clear(Color.FromArgb(67,103,106));
+            TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Color.White,
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
+                TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
         }
     }
 
@@ -216,12 +412,12 @@ public sealed class ClaudeGuardWindow : Form {
         int inset=Math.Max(8,headline.Height/3);
         using(var band=CreateRoundRectPath(Rectangle.FromLTRB(pad-inset,headline.Top-inset/2,right+inset,status.Bottom+inset/4),inset))
         using(var fill=new SolidBrush(CanvasBg))g.FillPath(fill,band);
-        using(var line=new Pen(CardBorder)) {
-            g.DrawLine(line,pad,versionsTab.Top-12,right,versionsTab.Top-12);
-            g.DrawLine(line,pad,trayHint.Top-7,right,trayHint.Top-7);
+        using(var line=new Pen(CardBorder,Px(1))) {
+            g.DrawLine(line,pad,versionsTab.Top-Px(12),right,versionsTab.Top-Px(12));
+            g.DrawLine(line,pad,trayHint.Top-Px(7),right,trayHint.Top-Px(7));
         }
         var selected=selectedPage==0?versionsTab:selectedPage==1?protectionTab:deviceTab;
-        using(var mark=new Pen(BrandTeal,2f))g.DrawLine(mark,selected.Left+10,selected.Bottom,selected.Right-10,selected.Bottom);
+        using(var mark=new Pen(BrandTeal,Px(2)))g.DrawLine(mark,selected.Left+Px(10),selected.Bottom,selected.Right-Px(10),selected.Bottom);
         int radius=Math.Max(5,headline.Height/7);
         int y=headline.Top+headline.Height/2;
         using(var dot=new SolidBrush(headline.ForeColor))
@@ -250,8 +446,6 @@ public sealed class ClaudeGuardWindow : Form {
     void BuildHome() {
         SuspendLayout();
         Text="Claude Pro · 安全入口 "+BuildVersion;
-        AutoScaleMode=AutoScaleMode.Dpi;
-        AutoScaleDimensions=new SizeF(96,96);
         Font=new Font("Microsoft YaHei UI",9.5f);
         BackColor=CardBg;
         ForeColor=TextPrimary;
@@ -262,7 +456,7 @@ public sealed class ClaudeGuardWindow : Form {
         AutoScroll=true;
         AutoScrollMinSize=ClientSize;
         var logo=new PictureBox {Bounds=new Rectangle(26,18,38,38),SizeMode=PictureBoxSizeMode.Zoom,AccessibleName="ClaudeGuard"};
-        logo.Image=Icon.ToBitmap();
+        using(var headerIcon=ReadGuardIcon(new Size(128,128)))logo.Image=headerIcon.ToBitmap();
         logo.Disposed+=delegate {logo.Image.Dispose();};
         var brand=new Label {Text="ClaudeGuard",Font=new Font("Segoe UI",16,FontStyle.Bold),ForeColor=Ink,
             TextAlign=ContentAlignment.MiddleLeft,Bounds=new Rectangle(72,17,154,38)};
@@ -587,7 +781,7 @@ public sealed class ClaudeGuardWindow : Form {
                 await RunAction("Login",clipUrl);
                 return;
             }
-            using(var prompt=new Form {Text="专用登录浏览器",ClientSize=new Size(488,150),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=CanvasBg,Font=new Font("Microsoft YaHei UI",9.5f)}){
+            using(var prompt=new GuardDpiForm {Text="专用登录浏览器",ClientSize=new Size(488,150),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=CanvasBg,Font=new Font("Microsoft YaHei UI",9.5f)}){
                 var label=new Label{Text="粘贴 Claude 提供的官方登录链接或邮件登录链接：",AutoSize=true,Location=new Point(16,18),BackColor=CanvasBg};
                 var input=new TextBox{Location=new Point(16,50),Width=452};
                 var open=new Button{Text="打开专用浏览器",Location=new Point(310,95),Width=158,Height=34,DialogResult=DialogResult.OK};
@@ -1339,7 +1533,7 @@ public sealed class ClaudeGuardWindow : Form {
         } finally {networkOperations--;}
     }
     void ShowNetworkEnvDialog() {
-        using (var dlg = new Form {
+        using (var dlg = new GuardDpiForm {
             Text = "非 TUN 网络环境评分与优化 · " + BuildVersion,
             ClientSize = new Size(808, 560),
             AutoScroll = true, AutoScrollMinSize = new Size(808,560),
@@ -1559,6 +1753,7 @@ public static class Launcher {
         return path;
     }
     [STAThread] public static int Main(string[] args) {
+        GuardDpiForm.EnableNativeDpi();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         string root=Path.GetDirectoryName(Path.GetDirectoryName(Application.ExecutablePath));

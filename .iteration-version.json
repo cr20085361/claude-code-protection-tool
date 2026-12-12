@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.13.1",
-  "completed_iterations": 45,
+  "current_version": "v1.13.2",
+  "completed_iterations": 46,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1324,6 +1324,22 @@
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "ee94fd8d1b3d9740e889f4f35a8c08fbd8f0e630f60a605878169b726ab20176",
         "file_count": 94
+      }
+    },
+    {
+      "id": "c3d0945a-3774-4837-82c9-c899b8ab8e3a",
+      "from_version": "v1.13.1",
+      "to_version": "v1.13.2",
+      "level": "patch",
+      "summary": "修复高分屏窗口字体位图放大导致的发虚，按实际 DPI 绘制主窗口和对话框，修正跨屏时标签裁切和重绘期间字体过早释放造成的异常，改善主按钮和辅助文字的对比度。",
+      "verification": "本机 200% 缩放验证原生 192 DPI 和逐显示器感知 V2，模拟 100% 至 300% 八档布局及往返缩放，三页控件边界、短标签、按钮文本、小屏滚动、禁用主按钮检查通过。版本窗口 13 项、窗口与托盘 99 项、状态一致性 149 项、维护界面 10 项、迭代夹具 27 项、健康契约双端各 26 项和 9 档图标资源检查通过。在本机两块实际显示器上执行逐页重绘和 12 次外部跨屏移动，往返切换 96 和 192 DPI，核验正文随屏重绘且内容区分别为 720×526 和 1440×1052。",
+      "recorded_at": "2026-12-12T14:43:40+08:00",
+      "completed_at": "2026-12-12T14:43:40+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "88cd0082a56636878336ff9dbbe50395ab766b9a7af2b83e970146aa048673e3",
+        "file_count": 95
       }
     }
   ],

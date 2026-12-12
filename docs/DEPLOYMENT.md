@@ -1,6 +1,6 @@
 # 部署与构建边界
 
-当前源码为 v1.13.1，初始化从本机受限的 bootstrap 文件读取节点及目录。每台 Windows x64 设备须单独部署。目前尚未完成多台实机验收。
+当前源码为 v1.13.2，初始化从本机受限的 bootstrap 文件读取节点及目录。每台 Windows x64 设备须单独部署。目前尚未完成多台实机验收。
 
 ### 从 GitHub 源码部署图标
 
@@ -9,11 +9,15 @@
 | 场景 | 命令 | 影响 |
 |---|---|---|
 | 全新克隆 | `pwsh -NoProfile -File .\Build-ClaudeShortcut.ps1` | 生成入口、宿主、备用图标和桌面快捷方式。无需预先复制私有文件。 |
-| 从 v1.13.0 更新到 v1.13.1，或修复手工编译时缺少图标的入口 | `pwsh -NoProfile -File .\Build-ClaudeShortcut.ps1 -LauncherOnly` | 先右键托盘退出入口并等待会话结束。保留宿主和代理。 |
+| 已有部署更新到 v1.13.2，或修复手工编译时缺少图标的入口 | `pwsh -NoProfile -File .\Build-ClaudeShortcut.ps1 -LauncherOnly` | 先右键托盘退出入口并等待会话结束。保留宿主和代理。 |
 | 当前 EXE 已通过核验，桌面快捷方式缺失或图标有误 | `pwsh -NoProfile -File .\Build-ClaudeShortcut.ps1 -ShortcutOnly` | 校验已安装入口，恢复备用图标和快捷方式，不编译或结束进程。 |
 | 检查实际生成结果 | `pwsh -NoProfile -File .\Test-ClaudeIconDeployment.ps1` | 从资源、Windows Shell、窗口句柄和托盘对象检查图标。需要运行中的资源管理器。 |
 
 编译和图标测试不会替代下文的初始化或守护检查。完整部署成功后，从桌面打开入口，检查任务栏，关闭窗口后再从通知区域单击盾牌唤回。托盘图标可能在“显示隐藏的图标”中。若仅旧的固定任务栏项仍引用旧路径，请取消固定旧项，再从新快捷方式打开并重新固定。脚本不会修改用户的固定项或清空系统图标缓存。
+
+### 高分屏显示检查
+
+入口在创建窗口前启用逐显示器 DPI 感知，系统不支持时回退到系统 DPI。无需调整全局缩放或 ClearType。更新入口后可在 PowerShell 中运行 `pwsh -NoProfile -File .\Test-ClaudeDpiWindow.ps1`。该检查在隔离的预览窗口中验证本机原生 DPI 和 100% 至 300% 的多档布局，要求系统支持逐显示器 DPI 感知 V2。连接多台显示器时，还会用透明预览窗口逐屏检查实际字号和布局。输出的 MonitorDpi 记录访问顺序，单屏环境下此项为空。
 
 ### 本机自检与日常维护
 
