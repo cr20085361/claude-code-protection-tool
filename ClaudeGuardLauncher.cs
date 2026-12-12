@@ -10,11 +10,11 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.13.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.13.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.13.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.13.1.0")]
 
 public sealed class ClaudeGuardWindow : Form {
-    public const string BuildVersion="v1.13.0";
+    public const string BuildVersion="v1.13.1";
     static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
@@ -164,6 +164,7 @@ public sealed class ClaudeGuardWindow : Form {
     Control[][] pages;
     int selectedPage;
     NotifyIcon tray;
+    Icon windowIcon, smallIcon;
     ContextMenuStrip trayMenu;
     ToolStripMenuItem exitItem;
     RegisteredWaitHandle restoreWait;
@@ -364,7 +365,7 @@ public sealed class ClaudeGuardWindow : Form {
             exitItem.Enabled=Enabled;
             exitItem.Text=awaitingExit?"取消等待退出":"退出入口";
         };
-        tray=new NotifyIcon {Icon=Icon,Text="ClaudeGuard",ContextMenuStrip=trayMenu,Visible=true};
+        tray=new NotifyIcon {Icon=smallIcon,Text="ClaudeGuard",ContextMenuStrip=trayMenu,Visible=true};
         tray.MouseClick+=delegate(object sender,MouseEventArgs e) {
             if(e.Button==MouseButtons.Left)RestoreFromTray();
         };
@@ -410,6 +411,10 @@ public sealed class ClaudeGuardWindow : Form {
             hints.Dispose();
         }
         base.Dispose(disposing);
+        if(disposing) {
+            if(smallIcon!=null){smallIcon.Dispose();smallIcon=null;}
+            if(windowIcon!=null){windowIcon.Dispose();windowIcon=null;}
+        }
     }
     void CancelPendingExit() {
         awaitingExit=false;
@@ -513,13 +518,54 @@ public sealed class ClaudeGuardWindow : Form {
         } catch {if(!IsDisposed)deviceReport.Text="无法完成设备自检，请检查本机部署和 PowerShell 7.4+。";}
         finally {if(!IsDisposed)deviceCheck.Enabled=true;}
     }
+    [DllImport("user32.dll",EntryPoint="LoadImageW")]
+    static extern IntPtr LoadIconResource(IntPtr module,IntPtr id,uint type,int width,int height,uint flags);
+    [DllImport("user32.dll",EntryPoint="LoadImageW",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern IntPtr LoadIconFile(IntPtr module,string path,uint type,int width,int height,uint flags);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll",EntryPoint="SendMessageW")]
+    static extern IntPtr SetWindowIcon(IntPtr window,uint message,IntPtr kind,IntPtr icon);
+
+    Icon ReadGuardIcon(Size size) {
+        // csc /win32icon creates group 32512. Load the requested frame directly,
+        // independent of file associations, the current directory and Explorer's cache.
+        const uint imageIcon=1, fromFile=0x10;
+        var module=Marshal.GetHINSTANCE(typeof(ClaudeGuardWindow).Module);
+        IntPtr handle=LoadIconResource(module,(IntPtr)32512,imageIcon,size.Width,size.Height,0);
+        if(handle==IntPtr.Zero) {
+            foreach(string file in new[]{Path.Combine(root,"ClaudeGuard.ico"),Path.Combine(root,"runtime","claude-guard.ico")}) {
+                if(!File.Exists(file))continue;
+                handle=LoadIconFile(IntPtr.Zero,file,imageIcon,size.Width,size.Height,fromFile);
+                if(handle!=IntPtr.Zero)break;
+            }
+        }
+        if(handle==IntPtr.Zero)return (Icon)SystemIcons.Application.Clone();
+        try {using(var icon=Icon.FromHandle(handle))return (Icon)icon.Clone();}
+        finally {DestroyIcon(handle);}
+    }
+    protected override void CreateHandle() {
+        base.CreateHandle();
+        ApplyNativeIcons();
+    }
+    protected override void OnVisibleChanged(EventArgs e) {
+        base.OnVisibleChanged(e);
+        if(Visible)ApplyNativeIcons();
+    }
+    void ApplyNativeIcons() {
+        // Form.CreateHandle can replace the small icon with a downscaled large
+        // one after OnHandleCreated. Reapply the original frame after creation.
+        if(IsHandleCreated && windowIcon!=null && smallIcon!=null) {
+            SetWindowIcon(Handle,0x80,(IntPtr)1,windowIcon.Handle);
+            SetWindowIcon(Handle,0x80,IntPtr.Zero,smallIcon.Handle);
+        }
+    }
     public ClaudeGuardWindow(string projectRoot, string pwsh) {
         root=projectRoot; shell=pwsh;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
-        // Shell decodes PNG-compressed icon frames correctly on .NET Framework.
-        try {Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;}
-        catch(ArgumentException) {Icon=SystemIcons.Application;}
-        catch(IOException) {Icon=SystemIcons.Application;}
+        windowIcon=ReadGuardIcon(SystemInformation.IconSize);
+        smallIcon=ReadGuardIcon(SystemInformation.SmallIconSize);
+        ShowIcon=true;
+        Icon=windowIcon;
         BuildHome();
         launch.Click+=async delegate {await RunAction("Start");};
         check.Click+=async delegate {await RunAction("Check");};

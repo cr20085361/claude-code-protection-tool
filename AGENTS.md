@@ -20,6 +20,7 @@
 ## 保持当前代理连续运行
 
 - 只涉及版本、文档和入口时，保留代理、守护 RunId、代理配置、防火墙和部署核准状态。避免调用会停止计划任务整棵进程树的维护路径。
-- `Build-ClaudeShortcut.ps1` 会同时构建宿主，且要求宿主停止；当前任务只更新入口时，使用 C# 编译器把 `ClaudeGuardLauncher.cs` 编译到 `private` 候选目录，保留现有图标，验证候选后只关闭、备份、原子替换入口 EXE，再以 `--status` 重开。代理和宿主均不重启。
+- GitHub 新克隆用 `Build-ClaudeShortcut.ps1` 生成入口、宿主和本机桌面快捷方式。完整构建要求宿主停止。`-CompileOnly` 不建快捷方式，`-LauncherOnly` 只构建入口，`-ShortcutOnly` 核验现有入口后修复快捷方式。
+- 只更新已部署的入口时，使用 C# 编译器将 `ClaudeGuardLauncher.cs` 编译到 `private` 候选目录，传入 `/win32icon:` 指向仓库根目录的 `ClaudeGuard.ico`，用 `Test-ClaudeIconResources.ps1 -LauncherAssembly <候选 EXE>` 核对资源。验证候选后只关闭、备份、原子替换入口 EXE，用 `Build-ClaudeShortcut.ps1 -ShortcutOnly` 修复本机快捷方式，运行 `Test-ClaudeIconDeployment.ps1`，再以 `--status` 重开。代理和宿主均不重启。
 - 对照修改前的代理 PID、启动时间、守护 RunId 和受保护文件哈希，并检查当次健康状态。候选或替换失败时恢复入口备份，不修改代理来绕过版本问题。
 - `private`、`runtime`、`evidence` 中的本机原始材料不公开；保留用户已有未提交改动。完成后报告版本、迭代次数、实际 EXE/UI 核验和代理连续性结果。

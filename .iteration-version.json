@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.13.0",
-  "completed_iterations": 44,
+  "current_version": "v1.13.1",
+  "completed_iterations": 45,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1308,6 +1308,22 @@
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "accd4b2a500597e379892c9732ac6a6c62c3fa0c82060e84863115ab8b915f6b",
         "file_count": 92
+      }
+    },
+    {
+      "id": "5117e157-fb57-42e2-97bc-525f935e8094",
+      "from_version": "v1.13.0",
+      "to_version": "v1.13.1",
+      "level": "patch",
+      "summary": "修复干净源码克隆的图标构建依赖，统一 Windows 桌面快捷方式、EXE、窗口、任务栏和托盘的盾牌资源，增加逐帧校验和独立修复路径。",
+      "verification": "从干净源码在含中文、空格及方括号的隔离路径成功构建，验证全部 9 个图标帧。Windows Shell 读取 EXE 和快捷方式、窗口大小图标、实际托盘注册及隐藏恢复检查通过。另通过 10 项部署与修复测试、版本窗口 13 项、窗口与托盘 99 项、状态一致性 149 项、迭代夹具 27 项、维护窗口 10 项和候选入口健康契约双端各 26 项。未执行第二台实体电脑测试。",
+      "recorded_at": "2026-12-12T13:50:07+08:00",
+      "completed_at": "2026-12-12T13:50:07+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "ee94fd8d1b3d9740e889f4f35a8c08fbd8f0e630f60a605878169b726ab20176",
+        "file_count": 94
       }
     }
   ],

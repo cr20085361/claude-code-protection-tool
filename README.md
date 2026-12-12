@@ -2,7 +2,20 @@
 
 面向 **Windows x64、Claude Desktop 及其本地 Code 会话**的桌面安全入口。项目提供专用代理、防火墙与执行门禁核验、后台守护、版本显示，以及官方 Desktop 和配套 Code 的受控更新。
 
-当前源码为 **v1.13.0 · 第 44 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+当前源码为 **v1.13.1 · 第 45 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+
+### 从 GitHub 源码生成 Windows 入口
+
+在目标电脑上使用当前桌面账号和 PowerShell 7.4+。将仓库放到计划长期使用的本地目录，在新克隆的仓库根目录运行以下命令。
+
+```powershell
+pwsh -NoProfile -File .\Build-ClaudeShortcut.ps1
+pwsh -NoProfile -File .\Test-ClaudeIconDeployment.ps1
+```
+
+第一步编译入口和守护宿主，在系统桌面创建“Claude Pro（安全入口）”。第二步核对 EXE、桌面快捷方式、窗口与任务栏、托盘和恢复后的图标。检查时会短暂出现测试托盘图标。两步均不会启动 Claude 或初始化系统策略。首次使用还要按[部署说明](docs/DEPLOYMENT.md)核准本机环境。
+
+已有部署更新源码后，请从托盘退出入口，使用 `Build-ClaudeShortcut.ps1 -LauncherOnly`，再运行图标检查。仅修复本版本的快捷方式可用 `-ShortcutOnly`，无需退出入口。仅编译的 `-CompileOnly` 不创建快捷方式。
 
 ### 使用新版入口
 
@@ -121,7 +134,7 @@ pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
 
 ```mermaid
 flowchart LR
-  A["ClaudeGuard v1.13.0 安全入口"] --> B["健康与生命周期契约"]
+  A["ClaudeGuard v1.13.1 安全入口"] --> B["健康与生命周期契约"]
   A --> T["系统托盘与单实例窗口"]
   A --> V["版本与更新、网络防护、设备自检"]
   V --> P["本机依赖、程序清单与防火墙覆盖核验"]
@@ -175,4 +188,5 @@ flowchart LR
   H --> I["v1.12.0 全包辅助围栏、百倍提速与硬链接瘦身"]
   I --> J["v1.12.1 移除官方拒启开关并增加启动秒退快败诊断"]
   J --> K["v1.13.0 托盘驻留、设备自检和维护预检"]
+  K --> L["v1.13.1 从源码构建和核验 Windows 图标"]
 ```
