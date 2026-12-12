@@ -60,7 +60,10 @@ function Get-GuardCleanupPreservedPaths(
         $zstPath=Join-Path $privateDir ('code-'+$compressedHash+'.zst')
         Add-GuardCleanupPreservePath $preserved $zstPath
     }
-    $hasValidZst=($null -ne $zstPath -and (Test-Path -LiteralPath $zstPath) -and (Get-Item -LiteralPath $zstPath -Force).Length -gt 0)
+    $hasValidZst=$false
+    if($zstPath -and $compressedHash -match '^[0-9a-f]{64}$' -and (Test-Path -LiteralPath $zstPath -PathType Leaf)){
+        $hasValidZst=((Get-GuardHash $zstPath) -eq $compressedHash)
+    }
     if(-not $hasValidZst){
         Add-GuardCleanupPreservePath $preserved $payloadPath
         if($State.CodeGate.PSObject.Properties['CompressedHash'] -and -not [string]::IsNullOrWhiteSpace([string]$State.CodeGate.CompressedHash)){
@@ -104,12 +107,17 @@ function Get-GuardCleanupPreservedPaths(
             $auPkg=if($au -and $au.PSObject.Properties['PackageFile']){[string]$au.PackageFile}else{''}
             $auTarget=if($au -and $au.PSObject.Properties['TargetVersion']){Get-GuardCleanupVersionSafe ([string]$au.TargetVersion)}else{$null}
             $approvedVer=Get-GuardCleanupVersionSafe ([string]$State.Desktop.Version)
-            $keepPkg=($auStatus -in @('Downloading','PreparingProtection','Installing')) -or ($auStatus -eq 'Ready' -and $null -ne $auTarget -and $null -ne $approvedVer -and $auTarget -gt $approvedVer)
+            $keepPkg=($auStatus -in @('Downloading','Verifying','PreparingInstall','AwaitingAuthorization','PreparingProtection','Installing')) -or
+                ($auStatus -in @('Ready','Failed','Interrupted') -and $null -ne $auTarget -and $null -ne $approvedVer -and $auTarget -gt $approvedVer)
+            if($auPkg){
+                Add-GuardCleanupPreservePath $preserved ($auPkg+'.part')
+                Add-GuardCleanupPreservePath $preserved ($auPkg+'.headers')
+            }
             if($keepPkg -and -not [string]::IsNullOrWhiteSpace($auPkg)){
                 Add-GuardCleanupPreservePath $preserved $auPkg
                 Add-GuardCleanupPreservePath $preserved ($auPkg+'.tmp')
             }
-        }catch{}
+        }catch{throw 'Cannot verify active Desktop download. Cleanup deferred.'}
     }
 
     # 4. 最新阶段指针
@@ -288,7 +296,12 @@ function Invoke-GuardOldVersionCleanup {
             continue
         }
         $category=$null
-        if($file.Name -match '^desktop-package-[0-9a-f]{32}\.msix(\..*\.tmp|\.tmp)?$'){
+        if($file.Name -match '^desktop-package-[0-9a-f]{32}\.msix\.(part|headers)$'){
+            # Interrupted downloads use a new operation ID on retry. Allow for
+            # delayed writers and keep the active operation even after a reboot.
+            if($file.LastWriteTimeUtc -ge [datetime]::UtcNow.AddDays(-2)){continue}
+            $category='TempArtifact'
+        }elseif($file.Name -match '^desktop-package-[0-9a-f]{32}\.msix(\..*\.tmp|\.tmp)?$'){
             $category='Package'
         }elseif($file.Name -match '^(code-[0-9a-f]{64}\.(exe|zst)|official-code\.exe)$'){
             $category='Payload'
@@ -416,6 +429,10 @@ function Invoke-GuardOldVersionCleanup {
                     if($expectedHash -and $primaryHash -cne $expectedHash){break}
                 }
                 if((Get-GuardHash $dup).ToLowerInvariant() -cne $primaryHash){continue}
+                if((Get-Acl -LiteralPath $dup).Sddl -cne (Get-Acl -LiteralPath $primary).Sddl){
+                    $skipped.Add([ordered]@{Category='HardlinkDedup';Path=$dup;Reason='DifferentPermissions'})
+                    continue
+                }
                 $dupLen=[int64]$dupItem.Length
                 try{
                     if(-not $DryRun){

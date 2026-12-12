@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.12.1",
-  "completed_iterations": 43,
+  "current_version": "v1.13.0",
+  "completed_iterations": 44,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1292,6 +1292,22 @@
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "9df4215aafe59b3663189584fe2438240ce597e9a55bc9771342c27240248416",
         "file_count": 90
+      }
+    },
+    {
+      "id": "9aff897c-1f14-47cb-a508-adefc52b48f1",
+      "from_version": "v1.12.1",
+      "to_version": "v1.13.0",
+      "level": "minor",
+      "summary": "重绘入口和多尺寸图标，增加系统托盘驻留、会话及任务结束后退出、设备自检和维护预检，核对辅助程序覆盖，优化空闲轮询、登录链接交接和缓存清理。",
+      "verification": "通过窗口与托盘 99 项、状态一致性 149 项、版本窗口 13 项、维护窗口 10 项、维护 66 项 PowerShell 和 10 项 C#、旧版清理 23 项、版本台账 27 项和候选与已安装入口健康契约双端各 26 项。设备自检 10 种隔离情形和模拟登录管道通过。本机完成 8 个辅助程序的覆盖迁移，日常维护预检返回 VerifiedCurrent，未创建新维护任务。实机完成入口标题和版本标签核验、连续两轮标题栏关闭后同进程唤回及设备自检 6 项。未执行多机与真实账号会话验收。",
+      "recorded_at": "2026-12-12T09:48:28+08:00",
+      "completed_at": "2026-12-12T09:48:28+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "accd4b2a500597e379892c9732ac6a6c62c3fa0c82060e84863115ab8b915f6b",
+        "file_count": 92
       }
     }
   ],

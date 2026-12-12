@@ -10,21 +10,21 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.12.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.12.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.13.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.13.0.0")]
 
 public sealed class ClaudeGuardWindow : Form {
-    public const string BuildVersion="v1.12.1";
-    static readonly Color CanvasBg=Color.FromArgb(244,246,249);
+    public const string BuildVersion="v1.13.0";
+    static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
     static readonly Color TextPrimary=Color.FromArgb(15,23,42);
     static readonly Color TextSecondary=Color.FromArgb(71,85,105);
     static readonly Color TextMuted=Color.FromArgb(100,116,139);
-    static readonly Color BrandTeal=Color.FromArgb(15,118,110);
-    static readonly Color BrandIndigo=Color.FromArgb(37,99,235);
-    static readonly Color NeutralBtnBg=Color.FromArgb(248,250,252);
-    static readonly Color NeutralBtnBorder=Color.FromArgb(203,213,225);
+    static readonly Color BrandTeal=Color.FromArgb(0,108,102);
+    static readonly Color BrandIndigo=Color.FromArgb(0,103,123);
+    static readonly Color NeutralBtnBg=Color.FromArgb(239,244,246);
+    static readonly Color NeutralBtnBorder=Color.FromArgb(215,228,230);
     static string ReadSharedText(string path) {
         var retry=Stopwatch.StartNew();
         while(true) {
@@ -39,30 +39,30 @@ public sealed class ClaudeGuardWindow : Form {
         }
     }
     readonly Label status = new Label();
-    readonly Button launch = new Button();
-    readonly Button check = new Button();
-    readonly Button report = new Button();
-    readonly Button login = new Button();
-    readonly Button maintenance = new Button();
+    readonly Button launch = new ActionButton();
+    readonly Button check = new ActionButton();
+    readonly Button report = new ActionButton();
+    readonly Button login = new ActionButton();
+    readonly Button maintenance = new ActionButton();
     readonly Label networkHealth = new Label();
     readonly Label installedVersions = new Label();
     readonly Label runtimeVersions = new Label();
     readonly Label updateStatus = new Label();
     readonly Label entryVersion = new Label();
     readonly Label toolBuildVersion = new Label();
-    readonly Button checkUpdates = new Button();
-    readonly Button downloadUpdates = new Button();
-    readonly Button installUpdates = new Button();
+    readonly Button checkUpdates = new ActionButton();
+    readonly Button downloadUpdates = new ActionButton();
+    readonly Button installUpdates = new ActionButton();
     readonly Label downloadStatus = new Label();
-    readonly Button networkEnvButton = new Button();
+    readonly Button networkEnvButton = new ActionButton();
     readonly Label riskBadgeLabel = new Label();
     readonly Label riskCheckedLabel = new Label();
     readonly Label riskSummaryLabel = new Label();
     readonly CheckBox gateToggle = new CheckBox();
     readonly NumericUpDown thresholdInput = new NumericUpDown();
     readonly ComboBox runtimeModeBox = new ComboBox();
-    readonly Button quickFixButton = new Button();
-    readonly Button refreshScoreButton = new Button();
+    readonly Button quickFixButton = new ActionButton();
+    readonly Button refreshScoreButton = new ActionButton();
     bool suppressGateEvents;
     bool riskWatchBusy;
     bool updateDispatchBusy;
@@ -112,24 +112,19 @@ public sealed class ClaudeGuardWindow : Form {
         path.CloseFigure();
         return path;
     }
-    static void DrawCard(Graphics g, Rectangle rect, Color accentTop) {
-        if (rect.Width < 20 || rect.Height < 20) return;
-        int r = Math.Max(6, Math.Min(12, rect.Height / 10));
-        using (var path = CreateRoundRectPath(rect, r))
-        using (var fill = new SolidBrush(CardBg))
-        using (var border = new Pen(CardBorder, 1f)) {
-            g.FillPath(fill, path);
-            if (!accentTop.IsEmpty) {
-                var clipState = g.Save();
-                g.SetClip(path);
-                using (var bar = new SolidBrush(accentTop)) {
-                    g.FillRectangle(bar, rect.X, rect.Y, rect.Width, 3);
+    sealed class ActionButton : Button {
+        public ActionButton() {
+            SizeChanged+=delegate {
+                if(Width<3 || Height<3)return;
+                using(var outline=CreateRoundRectPath(new Rectangle(0,0,Width,Height),8)) {
+                    var previous=Region;
+                    Region=new Region(outline);
+                    if(previous!=null)previous.Dispose();
                 }
-                g.Restore(clipState);
-            }
-            g.DrawPath(border, path);
+            };
         }
     }
+
     static void StylePrimaryButton(Button b, Color bg) {
         b.FlatStyle = FlatStyle.Flat;
         b.BackColor = bg;
@@ -142,94 +137,408 @@ public sealed class ClaudeGuardWindow : Form {
         b.FlatStyle = FlatStyle.Flat;
         b.BackColor = NeutralBtnBg;
         b.ForeColor = TextPrimary;
-        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderSize = 0;
         b.FlatAppearance.BorderColor = NeutralBtnBorder;
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(241, 245, 249);
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(220,235,236);
         b.Cursor = Cursors.Hand;
     }
     static void StyleAccentOutlineButton(Button b, Color accent) {
         b.FlatStyle = FlatStyle.Flat;
-        b.BackColor = Color.FromArgb(239, 246, 255);
+        b.BackColor = Wash;
         b.ForeColor = accent;
-        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderSize = 0;
         b.FlatAppearance.BorderColor = Color.FromArgb(191, 219, 254);
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(219, 234, 254);
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(200,232,228);
         b.Cursor = Cursors.Hand;
+    }
+    readonly Label headline = new Label();
+    readonly Label trayHint = new Label();
+    readonly Button versionsTab = new ActionButton();
+    readonly Button protectionTab = new ActionButton();
+    readonly Button deviceTab = new ActionButton();
+    readonly Button deviceCheck = new ActionButton();
+    readonly Label deviceReport = new Label();
+    readonly Label networkCaption = new Label();
+    readonly Label installationCaption = new Label();
+    readonly ToolTip hints = new ToolTip();
+    Control[][] pages;
+    int selectedPage;
+    NotifyIcon tray;
+    ContextMenuStrip trayMenu;
+    ToolStripMenuItem exitItem;
+    RegisteredWaitHandle restoreWait;
+    bool allowClose;
+    bool awaitingExit;
+    bool networkDialogOpen;
+    int networkOperations;
+    bool savingGate;
+    bool saveAgain;
+    DateTimeOffset nextVersionPoll = DateTimeOffset.MinValue;
+
+    static readonly Color Wash = Color.FromArgb(233,246,244);
+    static readonly Color Ink = Color.FromArgb(9,60,73);
+    const string TrayInstructions = "关闭窗口后驻留托盘，单击图标即可返回。";
+    static void PlaceLabel(Label label,string text,int x,int y,int width,int height,float size,Color color,bool bold) {
+        label.SetBounds(x,y,width,height);
+        label.Text=text;
+        label.AutoEllipsis=true;
+        label.TextAlign=ContentAlignment.MiddleLeft;
+        label.Font=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular);
+        label.ForeColor=color;
+        label.BackColor=CardBg;
+    }
+    static void PlaceButton(Button button,string text,int x,int y,int width,int height) {
+        button.SetBounds(x,y,width,height);
+        button.Text=text;
+        StyleSecondaryButton(button);
+    }
+    void SelectPage(int page) {
+        selectedPage=page;
+        var tabs=new[]{versionsTab,protectionTab,deviceTab};
+        SuspendLayout();
+        for(int i=0;i<pages.Length;i++) {
+            bool selected=i==page;
+            foreach(var control in pages[i])control.Visible=selected;
+            tabs[i].ForeColor=selected?BrandTeal:TextSecondary;
+            tabs[i].BackColor=selected?Wash:CardBg;
+            tabs[i].AccessibleDescription=selected?"当前页":null;
+        }
+        ResumeLayout();
+        Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        int marginX = Math.Max(16, status.Left - 18);
-        int cardW = Math.Max(200, ClientSize.Width - marginX * 2);
-        int padY = Math.Max(10, (launch.Top - status.Bottom) + 6);
-        // Card 1: Guard & Launch (encloses status..networkHealth directly owned by Form)
-        int c1Top = Math.Max(4, status.Top - 16);
-        int c1Bottom = Math.Max(c1Top + 40, networkHealth.Bottom + 14);
-        DrawCard(g, new Rectangle(marginX, c1Top, cardW, c1Bottom - c1Top), status.ForeColor);
-        // Card 2: Desktop & Code versions / updates
-        int c2Top = Math.Max(c1Bottom + 8, installedVersions.Top - 12);
-        int c2Bottom = Math.Max(c2Top + 40, entryVersion.Bottom + 12);
-        DrawCard(g, new Rectangle(marginX, c2Top, cardW, c2Bottom - c2Top), Color.Empty);
-        // Card 3: Network Risk Gate & Optimization
-        int c3Top = Math.Max(c2Bottom + 8, riskSummaryLabel.Top - 12);
-        int c3Bottom = Math.Max(c3Top + 40, networkEnvButton.Bottom + 12);
-        DrawCard(g, new Rectangle(marginX, c3Top, cardW, c3Bottom - c3Top), BrandIndigo);
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        int pad=status.Left;
+        int right=status.Right;
+        int inset=Math.Max(8,headline.Height/3);
+        using(var band=CreateRoundRectPath(Rectangle.FromLTRB(pad-inset,headline.Top-inset/2,right+inset,status.Bottom+inset/4),inset))
+        using(var fill=new SolidBrush(CanvasBg))g.FillPath(fill,band);
+        using(var line=new Pen(CardBorder)) {
+            g.DrawLine(line,pad,versionsTab.Top-12,right,versionsTab.Top-12);
+            g.DrawLine(line,pad,trayHint.Top-7,right,trayHint.Top-7);
+        }
+        var selected=selectedPage==0?versionsTab:selectedPage==1?protectionTab:deviceTab;
+        using(var mark=new Pen(BrandTeal,2f))g.DrawLine(mark,selected.Left+10,selected.Bottom,selected.Right-10,selected.Bottom);
+        int radius=Math.Max(5,headline.Height/7);
+        int y=headline.Top+headline.Height/2;
+        using(var dot=new SolidBrush(headline.ForeColor))
+        using(var halo=new SolidBrush(Color.FromArgb(28,headline.ForeColor))) {
+            g.FillEllipse(halo,pad,y-radius*2,radius*4,radius*4);
+            g.FillEllipse(dot,pad+radius,y-radius,radius*2,radius*2);
+        }
+    }
+    void RenderHeadline() {
+        bool ready=protectionViewState==ProtectionViewState.Ready;
+        bool blocked=protectionViewState==ProtectionViewState.SafetyHold || protectionViewState==ProtectionViewState.MaintenanceRecovery;
+        bool breached=lastRiskScore!=null && lastRiskScore.GateEnabled && !lastRiskScore.PassedGate;
+        string title;
+        if(blocked)title="需要维护";
+        else if(protectionViewState==ProtectionViewState.Maintenance || activeActionKind=="Update")title="正在维护";
+        else if(actionBusy)title="正在核验";
+        else if(!ready)title="等待守护核验";
+        else if(breached)title="网络评分超限";
+        else if(networkHealth.ForeColor==Color.FromArgb(145,99,20))title="部分探测可用";
+        else title="守护正常";
+        headline.Text=title;
+        headline.ForeColor=blocked || (ready && breached)?Color.FromArgb(163,59,42):
+            title=="守护正常"?BrandTeal:Color.FromArgb(145,99,20);
+        if(tray!=null)tray.Text=awaitingExit?"ClaudeGuard · 等待会话或任务结束后退出":"ClaudeGuard · "+title;
+    }
+    void BuildHome() {
+        SuspendLayout();
+        Text="Claude Pro · 安全入口 "+BuildVersion;
+        AutoScaleMode=AutoScaleMode.Dpi;
+        AutoScaleDimensions=new SizeF(96,96);
+        Font=new Font("Microsoft YaHei UI",9.5f);
+        BackColor=CardBg;
+        ForeColor=TextPrimary;
+        StartPosition=FormStartPosition.CenterScreen;
+        FormBorderStyle=FormBorderStyle.FixedSingle;
+        MaximizeBox=false;
+        ClientSize=new Size(720,526);
+        AutoScroll=true;
+        AutoScrollMinSize=ClientSize;
+        var logo=new PictureBox {Bounds=new Rectangle(26,18,38,38),SizeMode=PictureBoxSizeMode.Zoom,AccessibleName="ClaudeGuard"};
+        logo.Image=Icon.ToBitmap();
+        logo.Disposed+=delegate {logo.Image.Dispose();};
+        var brand=new Label {Text="ClaudeGuard",Font=new Font("Segoe UI",16,FontStyle.Bold),ForeColor=Ink,
+            TextAlign=ContentAlignment.MiddleLeft,Bounds=new Rectangle(72,17,154,38)};
+        PlaceLabel(toolBuildVersion,"安全入口 "+BuildVersion,232,23,168,28,9,TextMuted,false);
+        PlaceLabel(riskBadgeLabel,"正在读取网络评分",430,20,262,32,9,TextSecondary,true);
+        riskBadgeLabel.TextAlign=ContentAlignment.MiddleCenter;
+        riskBadgeLabel.Cursor=Cursors.Hand;
+        riskBadgeLabel.Click+=delegate {SelectPage(1);};
+        hints.SetToolTip(riskBadgeLabel,"查看网络防护及最近一次评分");
+        PlaceLabel(headline,"等待守护核验",56,65,210,34,14,BrandTeal,true);
+        headline.ForeColorChanged+=delegate { Invalidate(); };
+        PlaceLabel(networkHealth,"后台守护状态待确认。",270,67,422,30,9.25f,TextSecondary,false);
+        networkHealth.TextAlign=ContentAlignment.MiddleRight;
+        PlaceLabel(status,"正在检查专用网络与客户端运行环境……",28,100,664,72,10,TextPrimary,false);
+        status.BackColor=headline.BackColor=networkHealth.BackColor=CanvasBg;
+        status.Name="ProtectionStatus";
+        status.TextAlign=ContentAlignment.MiddleLeft;
+        PlaceButton(launch,"打开 Claude",28,182,168,42);
+        launch.Font=new Font("Microsoft YaHei UI",10.5f,FontStyle.Bold);
+        StylePrimaryButton(launch,BrandTeal);
+        PlaceButton(check,"重新检查",208,182,112,42);
+        PlaceButton(maintenance,"维护版本",332,182,112,42);
+        PlaceButton(login,"登录链接",456,182,112,42);
+        PlaceButton(report,"查看说明",580,182,112,42);
+        hints.SetToolTip(maintenance,"先核对本机部署，必要时请求 Windows 管理员授权。按住 Shift 点击可强制完整维护。");
+        report.Click+=delegate {
+            try {Process.Start(new ProcessStartInfo(Path.Combine(root,"一键使用说明.txt")){UseShellExecute=true});}
+            catch {trayHint.Text="无法打开使用说明，请检查安装目录和文本文件关联。";}
+        };
+        PlaceButton(versionsTab,"版本与更新",28,252,126,36);
+        PlaceButton(protectionTab,"网络防护",162,252,112,36);
+        PlaceButton(deviceTab,"设备自检",282,252,112,36);
+        foreach(var tab in new[]{versionsTab,protectionTab,deviceTab}) {
+            tab.FlatAppearance.BorderSize=0;
+            tab.Font=new Font("Microsoft YaHei UI",9.75f,FontStyle.Bold);
+        }
+        versionsTab.Click+=delegate {SelectPage(0);};
+        protectionTab.Click+=delegate {SelectPage(1);};
+        deviceTab.Click+=delegate {SelectPage(2);};
+        PlaceLabel(installedVersions,"正在读取 Desktop 和配套 Code 版本……",28,301,664,26,10,TextPrimary,true);
+        PlaceLabel(runtimeVersions,"本地 Code：运行版本待确认。",28,329,664,24,9.5f,TextSecondary,false);
+        PlaceLabel(updateStatus,"官方版本尚未检查。",28,358,534,44,9.25f,TextSecondary,false);
+        PlaceButton(checkUpdates,"检查新版",578,361,114,36);
+        PlaceLabel(downloadStatus,"尚未下载官方安装包。",28,409,402,46,9.25f,TextSecondary,false);
+        PlaceButton(downloadUpdates,"下载官方包",446,413,120,36);
+        PlaceButton(installUpdates,"安装并维护",578,413,114,36);
+        downloadUpdates.Enabled=installUpdates.Enabled=false;
+        StyleAccentOutlineButton(installUpdates,BrandTeal);
+        PlaceLabel(entryVersion,"显示窗口时定期检查官方版本。",28,459,664,22,8.75f,TextMuted,false);
+        PlaceLabel(riskSummaryLabel,"正在读取最近的网络评分。",28,300,664,42,9.5f,TextPrimary,true);
+        PlaceLabel(riskCheckedLabel,"最近评分检查时间待确认",28,346,664,23,9,TextMuted,false);
+        gateToggle.Text="启用门限 ≤";
+        gateToggle.SetBounds(28,380,114,30);
+        gateToggle.Checked=true;
+        thresholdInput.SetBounds(144,382,70,30);
+        thresholdInput.AccessibleName="网络风险分数上限";
+        thresholdInput.Maximum=100;
+        thresholdInput.Value=20;
+        PlaceLabel(networkCaption,"运行中巡检",254,379,108,30,9.5f,TextSecondary,false);
+        runtimeModeBox.DropDownStyle=ComboBoxStyle.DropDownList;
+        runtimeModeBox.AccessibleName="运行中巡检方式";
+        runtimeModeBox.SetBounds(366,382,224,30);
+        runtimeModeBox.Items.AddRange(new object[]{"自动修复并提醒","超限停止 Claude","仅提醒","关闭动态巡检"});
+        runtimeModeBox.SelectedIndex=0;
+        PlaceButton(quickFixButton,"一键防泄露修复",28,429,166,38);
+        StylePrimaryButton(quickFixButton,BrandTeal);
+        PlaceButton(refreshScoreButton,"重测评分",206,429,120,38);
+        PlaceButton(networkEnvButton,"网络优化",338,429,120,38);
+        PlaceLabel(installationCaption,"本机部署检查",28,304,440,30,10,TextPrimary,true);
+        PlaceLabel(deviceReport,"检查当前 Windows 账号、运行依赖、守护与防火墙覆盖情况。",28,342,664,136,9.5f,TextSecondary,false);
+        deviceReport.TextAlign=ContentAlignment.TopLeft;
+        PlaceButton(deviceCheck,"开始自检",566,301,126,36);
+        deviceCheck.Click+=async delegate {await CheckDeviceAsync();};
+        PlaceLabel(trayHint,TrayInstructions,28,494,664,24,9,TextMuted,false);
+        Controls.AddRange(new Control[]{logo,brand,toolBuildVersion,riskBadgeLabel,headline,networkHealth,status,
+            launch,check,maintenance,login,report,versionsTab,protectionTab,deviceTab,trayHint});
+        pages=new Control[][]{
+            new Control[]{installedVersions,runtimeVersions,updateStatus,checkUpdates,downloadStatus,downloadUpdates,installUpdates,entryVersion},
+            new Control[]{riskSummaryLabel,riskCheckedLabel,gateToggle,thresholdInput,networkCaption,runtimeModeBox,quickFixButton,refreshScoreButton,networkEnvButton},
+            new Control[]{installationCaption,deviceReport,deviceCheck}
+        };
+        foreach(var page in pages)Controls.AddRange(page);
+        int order=0;
+        foreach(Control control in Controls)control.TabIndex=order++;
+        SelectPage(0);
+        ResumeLayout();
+    }
+
+    public void AttachTray(EventWaitHandle restore) {
+        trayMenu=new ContextMenuStrip();
+        trayMenu.Items.Add("打开 ClaudeGuard",null,delegate {RestoreFromTray();});
+        trayMenu.Items.Add(new ToolStripSeparator());
+        exitItem=new ToolStripMenuItem("退出入口");
+        exitItem.Click+=delegate {
+            if(awaitingExit)CancelPendingExit();
+            else RequestExit();
+        };
+        trayMenu.Items.Add(exitItem);
+        trayMenu.Opening+=delegate {
+            exitItem.Enabled=Enabled;
+            exitItem.Text=awaitingExit?"取消等待退出":"退出入口";
+        };
+        tray=new NotifyIcon {Icon=Icon,Text="ClaudeGuard",ContextMenuStrip=trayMenu,Visible=true};
+        tray.MouseClick+=delegate(object sender,MouseEventArgs e) {
+            if(e.Button==MouseButtons.Left)RestoreFromTray();
+        };
+        // Only the original UI thread may change window state. The event just requests focus.
+        var handle=Handle;
+        restoreWait=ThreadPool.RegisterWaitForSingleObject(restore,delegate {
+            try { BeginInvoke(new Action(RestoreFromTray)); }
+            catch(InvalidOperationException) { /* Window already closed. */ }
+        },null,Timeout.Infinite,false);
+    }
+    void RestoreFromTray() {
+        if(IsDisposed || Disposing || allowClose)return;
+        if(!Enabled) {
+            foreach(Form child in OwnedForms)if(child.Visible)child.Activate();
+            return;
+        }
+        if(!Visible)Show();
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        var area=Screen.FromControl(this).WorkingArea;
+        if(!area.IntersectsWith(new Rectangle(Left,Top,Width,32)))Location=area.Location;
+        Activate();
+        SetForegroundWindow(Handle);
+        healthTimer.Interval=2000;
+        RefreshDashboard();
+        if(!IsDisposed)PollVersionsIfDue();
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e) {
+        if(tray!=null && !allowClose && e.CloseReason==CloseReason.UserClosing) {
+            e.Cancel=true;
+            Hide();
+            healthTimer.Interval=awaitingExit?2000:5000;
+        }
+        base.OnFormClosing(e);
+    }
+    protected override void Dispose(bool disposing) {
+        if(disposing) {
+            if(restoreWait!=null){restoreWait.Unregister(null);restoreWait=null;}
+            if(tray!=null){tray.Visible=false;tray.Dispose();tray=null;}
+            if(trayMenu!=null){trayMenu.Dispose();trayMenu=null;}
+            healthTimer.Dispose();
+            riskWatchTimer.Dispose();
+            versionTimer.Dispose();
+            hints.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+    void CancelPendingExit() {
+        awaitingExit=false;
+        trayHint.Text=TrayInstructions;
+        healthTimer.Interval=Visible?2000:5000;
+        RenderHeadline();
+    }
+    void RequestExit() {
+        if(!Enabled || allowClose)return;
+        awaitingExit=true;
+        if(TryFinishExit())return;
+        Hide();
+        healthTimer.Interval=2000;
+        if(!PreviewOnly)tray.ShowBalloonTip(4000,"已安排退出","会话与操作结束后退出入口，可在托盘取消。",ToolTipIcon.Info);
+    }
+    bool TryFinishExit() {
+        if(!awaitingExit || !Enabled)return false;
+        bool busy=actionBusy || updateDispatchBusy || savingGate || networkOperations>0 || networkDialogOpen || !deviceCheck.Enabled;
+        try {
+            var m=ReadMaintenance();
+            if(m!=null && m.Status=="Running") {
+                busy|=ProcessMatches(m.CoordinatorPid,m.CoordinatorStarted,m.CoordinatorPath) ||
+                      ProcessMatches(m.WorkerPid,m.WorkerStarted,m.WorkerPath);
+            }
+            var update=ReadDesktopUpdate();
+            busy|=IsDesktopUpdateActive(update) && ProcessMatches(update.WorkerPid,update.WorkerStarted,update.WorkerPath);
+        } catch {
+            // An unreadable receipt can't identify a running worker. Independent
+            // maintenance survives the UI; keep watching any actual client.
+            busy|=File.Exists(Path.Combine(root,"private","maintenance.json"));
+        }
+        if(busy || HasProtectedSession()) {
+            trayHint.Text=busy?"操作完成后将自动退出入口，可在托盘右键取消。":"Claude 或 Code 结束后将自动退出入口，可在托盘右键取消。";
+            RenderHeadline();
+            return false;
+        }
+        allowClose=true;
+        Close();
+        return true;
+    }
+    readonly int sessionId=GetSessionId();
+    static int GetSessionId() {using(var self=Process.GetCurrentProcess())return self.SessionId;}
+    bool HasProtectedSession() {
+        // Desktop and the local Code engine both use claude.exe. Check all
+        // approved paths and the cache roots, not just the main window.
+        Process[] clients=null;
+        try {
+            clients=Process.GetProcessesByName("Claude");
+            if(clients.Length==0)return false;
+            var state=json.Deserialize<DeploymentResult>(ReadSharedText(Path.Combine(root,"private","deployment.json")));
+            foreach(var client in clients) {
+                if(client.SessionId!=sessionId)continue;
+                string file=client.MainModule.FileName;
+                if(String.Equals(file,state.Desktop.Path,StringComparison.OrdinalIgnoreCase))return true;
+                if(state.CodePaths!=null && Array.Exists(state.CodePaths,path=>String.Equals(file,path,StringComparison.OrdinalIgnoreCase)))return true;
+                if(state.CodeGate!=null && state.CodeGate.Roots!=null) {
+                    foreach(string dir in state.CodeGate.Roots)
+                        if(file.StartsWith(Path.GetFullPath(dir).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))return true;
+                }
+            }
+            return false;
+        } catch {return true;}
+        finally {if(clients!=null)foreach(var client in clients)client.Dispose();}
+    }
+    void RefreshDashboard() {
+        if(IsDisposed || TryFinishExit() || PreviewOnly)return;
+        RefreshNetworkHealth();
+        RefreshDesktopUpdate();
+        RenderHeadline();
+    }
+    async void PollVersionsIfDue() {
+        if(IsDisposed || PreviewOnly || !Visible || actionBusy || awaitingExit)return;
+        var now=DateTimeOffset.UtcNow;
+        if(now>=nextVersionPoll || now>=nextCatalogCheck)await RefreshVersionInfo(false,now>=nextCatalogCheck);
+    }
+    async Task CheckDeviceAsync() {
+        if(!deviceCheck.Enabled || actionBusy || updateDispatchBusy)return;
+        deviceCheck.Enabled=false;
+        deviceReport.Text="正在核对本机依赖、部署和实际防护状态……";
+        try {
+            string reportText=await Task.Run(delegate {
+                var psi=new ProcessStartInfo(shell) {
+                    UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root,
+                    RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,
+                    Arguments="-NoProfile -File \""+Path.Combine(root,"Test-ClaudeDevice.ps1")+"\""
+                };
+                using(var process=Process.Start(psi)) {
+                    var output=process.StandardOutput.ReadToEndAsync();
+                    var error=process.StandardError.ReadToEndAsync();
+                    if(!process.WaitForExit(90000)) {
+                        if(!process.HasExited)process.Kill();
+                        return "自检超时，请核对 Windows 防火墙服务和本机 PowerShell。";
+                    }
+                    error.GetAwaiter().GetResult();
+                    string text=output.GetAwaiter().GetResult().Trim();
+                    if(process.ExitCode!=0 || String.IsNullOrEmpty(text))throw new InvalidDataException();
+                    return text;
+                }
+            });
+            if(!IsDisposed)deviceReport.Text=reportText;
+        } catch {if(!IsDisposed)deviceReport.Text="无法完成设备自检，请检查本机部署和 PowerShell 7.4+。";}
+        finally {if(!IsDisposed)deviceCheck.Enabled=true;}
     }
     public ClaudeGuardWindow(string projectRoot, string pwsh) {
         root=projectRoot; shell=pwsh;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
-        Text="Claude Pro · 安全入口 "+BuildVersion; ClientSize=new Size(700,630);
-        AutoScroll=true;AutoScrollMinSize=new Size(680,614);
-        FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
-        Font=new Font("Microsoft YaHei UI",9.5f); BackColor=CanvasBg; ForeColor=TextPrimary;
-        var title=new Label { Text="Claude Pro", Font=new Font("Microsoft YaHei UI",18,FontStyle.Bold), Location=new Point(26,18), AutoSize=true, BackColor=CanvasBg, ForeColor=TextPrimary };
-        var hint=new Label { Text="固定节点守护与非 TUN 网络风险门禁 · 双击安全检查后启动",Location=new Point(28,53),AutoSize=true,Font=new Font("Microsoft YaHei UI",8.75f),ForeColor=TextMuted,BackColor=CanvasBg };
-        riskBadgeLabel.Text="风险评分 -- · 门限 ≤ 20";riskBadgeLabel.SetBounds(376,22,184,26);
-        riskBadgeLabel.Font=new Font("Microsoft YaHei UI",8.5f,FontStyle.Bold);
-        riskBadgeLabel.TextAlign=ContentAlignment.MiddleCenter;
-        riskBadgeLabel.BackColor=Color.FromArgb(241,245,249);riskBadgeLabel.ForeColor=TextSecondary;
-        riskBadgeLabel.Cursor=Cursors.Hand;
-        riskBadgeLabel.Click+=delegate { ShowNetworkEnvDialog(); };
-        toolBuildVersion.Text="安全入口 "+BuildVersion;toolBuildVersion.SetBounds(568,22,108,26);
-        toolBuildVersion.Font=new Font("Microsoft YaHei UI",8.5f,FontStyle.Bold);
-        toolBuildVersion.TextAlign=ContentAlignment.MiddleCenter;
-        toolBuildVersion.BackColor=Color.FromArgb(226,232,240);toolBuildVersion.ForeColor=TextPrimary;
+        // Shell decodes PNG-compressed icon frames correctly on .NET Framework.
+        try {Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;}
+        catch(ArgumentException) {Icon=SystemIcons.Application;}
+        catch(IOException) {Icon=SystemIcons.Application;}
+        BuildHome();
+        launch.Click+=async delegate {await RunAction("Start");};
+        check.Click+=async delegate {await RunAction("Check");};
+        maintenance.Click+=async delegate {await RunAction("Update");};
 
-        status.SetBounds(42,100,616,74); status.Text="正在检查专用网络、风险评分和防护配置……";
-        status.Font=new Font("Microsoft YaHei UI",10f); status.BackColor=CardBg; status.ForeColor=TextPrimary;
-        status.TextChanged+=delegate { Invalidate(); };
-        status.ForeColorChanged+=delegate { Invalidate(); };
-
-        launch.Text="打开 Claude"; launch.SetBounds(42,186,134,36); launch.Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold);
-        check.Text="重新检查"; check.SetBounds(186,186,108,36);
-        login.Text="登录链接";login.SetBounds(304,186,108,36);
-        report.Text="查看说明"; report.SetBounds(422,186,108,36);
-        maintenance.Text="维护版本";maintenance.SetBounds(540,186,118,36);
-        StylePrimaryButton(launch, BrandTeal);
-        StyleSecondaryButton(check);
-        StyleSecondaryButton(login);
-        StyleSecondaryButton(report);
-        StyleSecondaryButton(maintenance);
-        launch.Click+=async delegate { await RunAction("Start"); };
-        check.Click+=async delegate { await RunAction("Check"); };
-        maintenance.Click+=async delegate { await RunAction("Update"); };
-        report.Click+=delegate { Process.Start(new ProcessStartInfo(Path.Combine(root,"一键使用说明.txt")){UseShellExecute=true}); };
         login.Click+=async delegate {
             string clipUrl=null;
             try{
                 if(Clipboard.ContainsText()){
                     string candidate=Clipboard.GetText().Trim();
                     Uri uri;
-                    if(Uri.TryCreate(candidate,UriKind.Absolute,out uri) && uri.Scheme=="https" &&
-                       (uri.Host.Equals("claude.ai",StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".claude.ai",StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("console.anthropic.com",StringComparison.OrdinalIgnoreCase))){
+                    if(Uri.TryCreate(candidate,UriKind.Absolute,out uri) && uri.Scheme=="https" && String.IsNullOrEmpty(uri.UserInfo) &&
+                       Array.Exists(new[]{"claude.ai","claude.com","platform.claude.com","console.anthropic.com","accounts.anthropic.com"},host=>String.Equals(host,uri.Host,StringComparison.OrdinalIgnoreCase))){
                         clipUrl=candidate;
                     }
                 }
             }catch{}
             if(!String.IsNullOrEmpty(clipUrl)){
-                File.WriteAllText(Path.Combine(root,"private","login-link.json"),json.Serialize(new {Url=clipUrl}));
-                await RunAction("Login");
+                await RunAction("Login",clipUrl);
                 return;
             }
             using(var prompt=new Form {Text="专用登录浏览器",ClientSize=new Size(488,150),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=CanvasBg,Font=new Font("Microsoft YaHei UI",9.5f)}){
@@ -239,64 +548,51 @@ public sealed class ClaudeGuardWindow : Form {
                 StylePrimaryButton(open, BrandTeal);
                 prompt.Controls.AddRange(new Control[]{label,input,open});prompt.AcceptButton=open;
                 if(prompt.ShowDialog(this)==DialogResult.OK){
-                    File.WriteAllText(Path.Combine(root,"private","login-link.json"),json.Serialize(new {Url=input.Text.Trim()}));
-                    await RunAction("Login");
+                    await RunAction("Login",input.Text.Trim());
                 }
             }
         };
-        var footer=new Label {Text="专用节点由后台持续检查；节点池自动选择可用连接。",Location=new Point(42,236),AutoSize=true,Font=new Font("Microsoft YaHei UI",8.5f),ForeColor=TextMuted,BackColor=CardBg};
-        networkHealth.SetBounds(42,258,616,22); networkHealth.Font=new Font("Microsoft YaHei UI",9f);networkHealth.Text="后台守护状态待确认。";networkHealth.BackColor=CardBg;
-        Controls.AddRange(new Control[]{title,hint,riskBadgeLabel,toolBuildVersion,status,launch,check,login,report,maintenance,footer,networkHealth});
-
-        installedVersions.SetBounds(42,320,616,22);installedVersions.Text="正在读取 Desktop 和配套 Code 版本……";installedVersions.AutoEllipsis=true;installedVersions.BackColor=CardBg;
-        runtimeVersions.SetBounds(42,346,616,22);runtimeVersions.Text="本地 Code：运行版本待确认。";runtimeVersions.AutoEllipsis=true;runtimeVersions.BackColor=CardBg;
-        updateStatus.SetBounds(42,378,486,38);updateStatus.Font=new Font("Microsoft YaHei UI",9f);updateStatus.Text="官方版本尚未检查。";updateStatus.BackColor=CardBg;
-        checkUpdates.SetBounds(540,378,118,34);checkUpdates.Text="检查新版";StyleSecondaryButton(checkUpdates);
         checkUpdates.Click+=async delegate {await RefreshVersionInfo(true,true);};
-        downloadStatus.SetBounds(42,424,366,38);downloadStatus.Font=new Font("Microsoft YaHei UI",9f);downloadStatus.Text="尚未下载官方安装包。";downloadStatus.BackColor=CardBg;
-        downloadUpdates.SetBounds(420,424,110,34);downloadUpdates.Text="下载官方包";downloadUpdates.Enabled=false;StyleSecondaryButton(downloadUpdates);
-        installUpdates.SetBounds(540,424,118,34);installUpdates.Text="安装并维护";installUpdates.Enabled=false;StyleAccentOutlineButton(installUpdates, BrandIndigo);
         downloadUpdates.Click+=async delegate {await RunDesktopUpdate("Download");};
         installUpdates.Click+=async delegate {await RunDesktopUpdate("Install");};
-        entryVersion.SetBounds(42,466,616,18);entryVersion.Font=new Font("Microsoft YaHei UI",8f);entryVersion.ForeColor=TextMuted;entryVersion.BackColor=CardBg;
-        entryVersion.Text="入口运行时每 6 小时检查新版，由你决定何时更新。";
-
-        riskSummaryLabel.SetBounds(42,514,616,24);riskSummaryLabel.Font=new Font("Microsoft YaHei UI",9f,FontStyle.Bold);riskSummaryLabel.ForeColor=TextPrimary;riskSummaryLabel.BackColor=CardBg;riskSummaryLabel.AutoEllipsis=true;
-        riskSummaryLabel.Text="非 TUN 风险评分：等待检测；启动前需通过评分及守护核验。";
-        riskCheckedLabel.SetBounds(42,535,616,19);
-        riskCheckedLabel.Font=new Font("Microsoft YaHei UI",8f);
-        riskCheckedLabel.ForeColor=TextMuted; riskCheckedLabel.BackColor=CardBg;
-        riskCheckedLabel.Text="最近评分检查时间待确认";
-        gateToggle.Text="启用门限 ≤";gateToggle.Location=new Point(42,567);gateToggle.AutoSize=true;gateToggle.Checked=true;gateToggle.BackColor=CardBg;gateToggle.ForeColor=TextSecondary;
-        thresholdInput.SetBounds(134,564,52,25);thresholdInput.Minimum=0;thresholdInput.Maximum=100;thresholdInput.Value=20;
-        runtimeModeBox.DropDownStyle=ComboBoxStyle.DropDownList;runtimeModeBox.Font=new Font("Microsoft YaHei UI",8.5f);runtimeModeBox.SetBounds(194,564,122,25);
-        runtimeModeBox.Items.AddRange(new object[]{"动态:自愈+告警","动态:超限停Claude","动态:仅预警","动态:关闭"});runtimeModeBox.SelectedIndex=0;
-        quickFixButton.SetBounds(324,562,114,32);quickFixButton.Text="一键防泄露修复";StylePrimaryButton(quickFixButton, Color.FromArgb(22,163,74));
-        refreshScoreButton.SetBounds(446,562,86,32);refreshScoreButton.Text="重测评分";StyleSecondaryButton(refreshScoreButton);
-        networkEnvButton.SetBounds(540,562,118,32);networkEnvButton.Text="网络优化";StyleAccentOutlineButton(networkEnvButton, BrandIndigo);
-        gateToggle.CheckedChanged+=async delegate { if(!suppressGateEvents && !PreviewOnly) await SaveRiskGateConfigAsync(); };
-        thresholdInput.ValueChanged+=async delegate { if(!suppressGateEvents && !PreviewOnly) await SaveRiskGateConfigAsync(); };
-        runtimeModeBox.SelectedIndexChanged+=async delegate { if(!suppressGateEvents && !PreviewOnly) await SaveRiskGateConfigAsync(); };
-        quickFixButton.Click+=async delegate { await RunQuickNetworkFixAsync(); };
-        refreshScoreButton.Click+=async delegate { await RefreshRiskScoreAsync(false); };
-        networkEnvButton.Click+=delegate { ShowNetworkEnvDialog(); };
-
-        Controls.AddRange(new Control[]{installedVersions,runtimeVersions,updateStatus,checkUpdates,downloadStatus,downloadUpdates,installUpdates,entryVersion,riskSummaryLabel,riskCheckedLabel,gateToggle,thresholdInput,runtimeModeBox,quickFixButton,refreshScoreButton,networkEnvButton});
-        healthTimer.Interval=2000;healthTimer.Tick+=delegate { RefreshClientState();RefreshNetworkHealth();RefreshDesktopUpdate(); };healthTimer.Start();
-        versionTimer.Interval=10000;versionTimer.Tick+=async delegate {if(!PreviewOnly)await RefreshVersionInfo(false,DateTimeOffset.UtcNow>=nextCatalogCheck);};versionTimer.Start();
-        riskWatchTimer.Interval=25000;riskWatchTimer.Tick+=async delegate {if(!PreviewOnly)await PollRuntimeRiskWatchAsync();};riskWatchTimer.Start();
-        FormClosed+=delegate {healthTimer.Stop();healthTimer.Dispose();versionTimer.Stop();versionTimer.Dispose();riskWatchTimer.Stop();riskWatchTimer.Dispose();};
-        var iconPath=Path.Combine(root,"runtime","claude-guard.ico"); if(File.Exists(iconPath)) Icon=new Icon(iconPath);
-        Shown+=async delegate { if(!PreviewOnly) {
-            var versions=RefreshVersionInfo(false,true);var scoreTask=RefreshRiskScoreAsync(false);
+        gateToggle.CheckedChanged+=async delegate {if(!suppressGateEvents && !PreviewOnly)await SaveRiskGateConfigAsync();};
+        thresholdInput.ValueChanged+=async delegate {if(!suppressGateEvents && !PreviewOnly)await SaveRiskGateConfigAsync();};
+        runtimeModeBox.SelectedIndexChanged+=async delegate {if(!suppressGateEvents && !PreviewOnly)await SaveRiskGateConfigAsync();};
+        quickFixButton.Click+=async delegate {await RunQuickNetworkFixAsync();};
+        refreshScoreButton.Click+=async delegate {await RefreshRiskScoreAsync(false);};
+        networkEnvButton.Click+=delegate {
+            if(networkDialogOpen)return;
+            networkDialogOpen=true;
+            try {ShowNetworkEnvDialog();} finally {networkDialogOpen=false;}
+        };
+        healthTimer.Interval=2000;
+        healthTimer.Tick+=delegate {RefreshDashboard();};
+        versionTimer.Interval=10000;
+        versionTimer.Tick+=delegate {PollVersionsIfDue();};
+        riskWatchTimer.Interval=25000;
+        riskWatchTimer.Tick+=async delegate {
+            if(!PreviewOnly && (Visible || HasProtectedSession()))await PollRuntimeRiskWatchAsync();
+        };
+        Shown+=async delegate {
+            if(PreviewOnly)return;
             bool resume=ResumeMaintenanceOnOpen() || ResumeDesktopUpdateOnOpen();
-            if(StatusViewOnly)guardWarning=true;
+            if(StatusViewOnly && !resume) {
+                guardWarning=true;
+                lastSuccessMessage=IsClaudeOpen()?"Claude 已打开。":"点击“打开 Claude”启动客户端。";
+            }
             if(MaintenanceViewOnly)status.Text="请完全退出 Claude 和本地 Code 后，点击“维护版本”。";
-            RefreshNetworkHealth();
-            if(!resume && !StatusViewOnly && !MaintenanceViewOnly && !heldControls)await RunAction("Start");
-            await versions;await scoreTask;
-        }};
+            RefreshDashboard();
+            healthTimer.Start();
+            versionTimer.Start();
+            riskWatchTimer.Start();
+            bool start=!resume && !StatusViewOnly && !MaintenanceViewOnly && !heldControls;
+            if(start)await RunAction("Start");
+            if(IsDisposed)return;
+            PollVersionsIfDue();
+            if(lastRiskScore==null && !resume)await RefreshRiskScoreAsync(false);
+        };
     }
+
     public void RenderVersionInfo(VersionResult info) {
         if(info==null || info.SchemaVersion!=1)throw new InvalidDataException("版本观察记录无效。");
         installedDesktopVersion=info.InstalledDesktopVersion;
@@ -329,7 +625,7 @@ public sealed class ClaudeGuardWindow : Form {
             updateStatus.Text=(fresh?"官方检查 "+time+"：":"上次检查 "+time+"：")+result;
             if(info.UpdateDecision=="Available" || info.UpdateDecision=="Ahead")updateStatus.ForeColor=Color.FromArgb(145,99,20);
         } else updateStatus.Text="官方更新记录尚未确认，请重新检查。";
-        entryVersion.Text="安全入口 "+(info.ToolVersion??"版本未确认")+" · 入口运行时每 6 小时检查新版；由你决定何时更新。";
+        entryVersion.Text="安全入口 "+(info.ToolVersion??"版本未确认")+" · 窗口打开时每 6 小时检查新版，安装由你决定。";
         RefreshDesktopUpdate();
     }
     DesktopUpdateResult ReadDesktopUpdate() {
@@ -422,12 +718,15 @@ public sealed class ClaudeGuardWindow : Form {
         if(!desktopOpen && lastDesktopOpen==true && !installing && !actionBusy && !guardWarning && check.Enabled && status.ForeColor==Color.FromArgb(24,106,65) && status.Text.Contains("Claude 已打开")){
             lastSuccessMessage="Claude 已退出。点击“打开 Claude”继续。";status.Text=lastSuccessMessage;
         }
+        if(lastDesktopOpen.HasValue && lastDesktopOpen.Value!=desktopOpen)nextVersionPoll=DateTimeOffset.MinValue;
         lastDesktopOpen=desktopOpen;
     }
     void RefreshClientState(){try{RenderClientState(IsClaudeOpen(),updateDispatchBusy || IsDesktopInstallationActive(ReadDesktopUpdate()));}catch{launch.Text="状态待确认";}}
     async Task RunDesktopUpdate(string action) {
-        if(updateDispatchBusy || IsDisposed)return;
-        var current=ReadDesktopUpdate();string id=action=="Install"?(current==null?null:current.Id):Guid.NewGuid().ToString("N");if(id==null)return;
+        if(updateDispatchBusy || actionBusy || IsDisposed)return;
+        DesktopUpdateResult current;
+        try{current=ReadDesktopUpdate();}catch{RefreshDesktopUpdateView();return;}
+        string id=action=="Install"?(current==null?null:current.Id):Guid.NewGuid().ToString("N");if(id==null)return;
         string commandId=Guid.NewGuid().ToString("N");desktopCommandError=null;updateDispatchBusy=true;downloadUpdates.Enabled=installUpdates.Enabled=false;downloadStatus.Text=action=="Download"?"正在确认官方发布并准备下载……":"正在核对退出状态和安装条件……";
         try{
             string failure=await Task.Run(delegate {
@@ -451,6 +750,7 @@ public sealed class ClaudeGuardWindow : Form {
     async Task RefreshVersionInfo(bool force,bool query) {
         if(versionBusy || IsDisposed || (actionBusy && activeActionKind=="Update"))return;
         versionBusy=true;checkUpdates.Enabled=false;
+        nextVersionPoll=DateTimeOffset.UtcNow.AddSeconds(lastDesktopOpen==true?30:120);
         if(query)updateStatus.Text="正在检查官方新版，请稍候……";
         try {
             var info=await Task.Run(delegate {
@@ -657,7 +957,14 @@ public sealed class ClaudeGuardWindow : Form {
     bool IsClaudeOpen() {
         try {
             var d=json.Deserialize<DeploymentResult>(ReadSharedText(Path.Combine(root,"private","deployment.json")));
-            foreach(var p in Process.GetProcessesByName("Claude")) {using(p){try{if(p.MainModule.FileName.Equals(d.Desktop.Path,StringComparison.OrdinalIgnoreCase))return true;}catch{}}}
+            var processes=Process.GetProcessesByName("Claude");
+            try {
+                foreach(var process in processes) {
+                    try {if(process.SessionId==sessionId && String.Equals(process.MainModule.FileName,d.Desktop.Path,StringComparison.OrdinalIgnoreCase))return true;}
+                    catch(System.ComponentModel.Win32Exception) {}
+                    catch(InvalidOperationException) {}
+                }
+            } finally {foreach(var process in processes)process.Dispose();}
         } catch {} return false;
     }
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
@@ -710,22 +1017,35 @@ public sealed class ClaudeGuardWindow : Form {
             (Array.IndexOf(expected,e.CloudflareIp)<0 && Array.IndexOf(expected,e.IpifyIp)<0))return "本次核准节点出口尚未确认，请重新检查。";
         return null;
     }
-    async Task RunAction(string action) {
-        if(actionBusy)return;
-        actionBusy=true;activeActionKind=action;if(action=="Update")maintenanceRequestStarted=DateTimeOffset.UtcNow;else observedMaintenanceId=null;
+    async Task RunAction(string action,string loginUrl=null) {
+        if(actionBusy || updateDispatchBusy || IsDisposed)return;
+        if(action=="Login" && (String.IsNullOrWhiteSpace(loginUrl) || loginUrl.Length>16384 || loginUrl.IndexOfAny(new[]{'\r','\n','\0'})>=0)) {
+            status.Text="请粘贴一条完整的官方登录链接。";
+            status.ForeColor=Color.FromArgb(163,59,42);
+            return;
+        }
+        actionBusy=true;activeActionKind=action;if(action=="Update"){maintenanceRequestStarted=DateTimeOffset.UtcNow;SelectPage(0);}else observedMaintenanceId=null;
         SetProtectionViewState(action=="Update"?ProtectionViewState.Maintenance:ProtectionViewState.Pending);
+        RenderHeadline();
         string actionId=Guid.NewGuid().ToString("N");activeActionId=actionId;guardWarning=false;
         launch.Enabled=check.Enabled=login.Enabled=maintenance.Enabled=false;
         lastSuccessMessage=null;
         status.ForeColor=Color.FromArgb(70,79,91); status.Text=action=="Update"?"正在核验官方版本和防护配置……\nWindows 提示管理员授权时，请核对后允许。":action=="Start"?"正在检查专用网络与客户端运行环境……\n核验本次启动后会显示结果。":"正在核验专用网络和防护状态……";
+        bool checkFirst=action=="Update" && !MaintenanceViewOnly && (ModifierKeys & Keys.Shift)==0;
         try {
             var result=await Task.Run(delegate {
                 string resultFile=Path.Combine(root,"private","ui-result-"+Guid.NewGuid().ToString("N")+".json");
                 var psi=new ProcessStartInfo(shell);
                 psi.Arguments="-NoProfile -ExecutionPolicy Bypass -File \""+Path.Combine(root,"ClaudeGuard-UiBridge.ps1")+"\" -Action "+action+" -ActionId "+actionId+" -ResultFile \""+resultFile+"\"";
+                if(checkFirst)psi.Arguments+=" -CheckBeforeMaintenance";
+                if(action=="Login"){psi.RedirectStandardInput=true;psi.Arguments+=" -LoginFromPipe";}
                 psi.WorkingDirectory=root; psi.UseShellExecute=false; psi.CreateNoWindow=true;
                 try {
                     using(var p=Process.Start(psi)) {
+                        if(action=="Login") {
+                            byte[] bytes=Encoding.UTF8.GetBytes(loginUrl);
+                            using(var input=p.StandardInput.BaseStream)input.Write(bytes,0,bytes.Length);
+                        }
                         if(action=="Update") {
                             // 维护进程独立于窗口存活；只结束观察，不能终止管理员迁移。
                             if(!p.WaitForExit(1320000))return new UiResult{ActionId=actionId,Pending=true,Message="维护仍在进行，暂未取得最终结果。关闭重开入口可接续观察。"};
@@ -744,14 +1064,15 @@ public sealed class ClaudeGuardWindow : Form {
             status.Text=result.Message;
             status.ForeColor=result.Success?Color.FromArgb(24,106,65):(result.Pending?Color.FromArgb(145,99,20):Color.FromArgb(163,59,42));
             if(result.RiskScore!=null)ApplyRiskScoreView(result.RiskScore);
-            if(result.FailureKind=="NetworkRiskBlocked")status.Text=result.Message+"\n请点击下方“一键防泄露修复”或调高门限后再次打开。";
+            if(result.FailureKind=="NetworkRiskBlocked")status.Text=result.Message+"\n请在“网络防护”检查超限项目并修复后重试。";
             if(result.Success) {
-                lastSuccessMessage=result.Message;RunApiDiagnostic(actionId);
-                if(action=="Start")TryActivateWindow(result.DesktopPid.Value);
+                lastSuccessMessage=result.Message;
+                if(action=="Start" || action=="Check")RunApiDiagnostic(actionId);
+                if(action=="Start" && Visible)TryActivateWindow(result.DesktopPid.Value);
             }
             RefreshClientState();
         } catch { status.Text="安全检查未能完成，暂时无法确认启动状态。\n请查看说明后重新检查。";status.ForeColor=Color.FromArgb(163,59,42); }
-        finally {actionBusy=false;activeActionKind=null;if(!IsDisposed){launch.Enabled=check.Enabled=login.Enabled=maintenance.Enabled=true;RefreshClientState();RefreshNetworkHealth();RefreshDesktopUpdate();}}
+        finally {actionBusy=false;activeActionKind=null;if(!IsDisposed){launch.Enabled=check.Enabled=login.Enabled=maintenance.Enabled=true;RefreshDashboard();}}
     }
     async void RunApiDiagnostic(string actionId) {
         try {
@@ -785,7 +1106,7 @@ public sealed class ClaudeGuardWindow : Form {
         bool changed=protectionViewState!=value;
         protectionViewState=value;
         RenderRiskSummary();
-        if(changed)RefreshDesktopUpdateView();
+        if(changed){RefreshDesktopUpdateView();RenderHeadline();}
     }
     void RenderRiskSummary() {
         var risk=lastRiskScore;
@@ -817,7 +1138,7 @@ public sealed class ClaudeGuardWindow : Form {
             : "最近评分检查时间待确认";
     }
     void ApplyRiskScoreView(RiskScoreResult risk) {
-        if(risk==null || IsDisposed)return;
+        if(risk==null || IsDisposed || saveAgain)return;
         DateTimeOffset previous, incoming;
         if(lastRiskScore!=null && DateTimeOffset.TryParse(lastRiskScore.Time,out previous) &&
             DateTimeOffset.TryParse(risk.Time,out incoming) && incoming < previous)return;
@@ -848,12 +1169,13 @@ public sealed class ClaudeGuardWindow : Form {
             riskBadgeLabel.ForeColor=Color.FromArgb(163,59,42);
         }
         RenderRiskSummary();
+        RenderHeadline();
         if(protectionViewState==ProtectionViewState.Ready && risk.TerminatedProtectedProcesses && !actionBusy) {
-            status.Text=risk.RuntimeAlertMessage+"\n请点击下方“一键防泄露修复”恢复网络环境后再重新打开 Claude。";
+            status.Text=risk.RuntimeAlertMessage+"\n请在“网络防护”中点击“一键防泄露修复”恢复网络环境后再重新打开 Claude。";
             status.ForeColor=Color.FromArgb(163,59,42);
             RefreshClientState();
         } else if(protectionViewState==ProtectionViewState.Ready && risk.RuntimeStatus=="Breached" && IsClaudeOpen() && !actionBusy) {
-            status.Text=risk.RuntimeAlertMessage+"\n当前 Claude 仍在运行，建议立即点击下方“一键防泄露修复”消除暴露风险！";
+            status.Text=risk.RuntimeAlertMessage+"\n当前 Claude 仍在运行，请在“网络防护”中点击“一键防泄露修复”消除暴露风险！";
             status.ForeColor=Color.FromArgb(163,59,42);
         }
         Invalidate();
@@ -868,7 +1190,7 @@ public sealed class ClaudeGuardWindow : Form {
         } catch {return true;}
     }
     async Task PollRuntimeRiskWatchAsync() {
-        if(riskWatchBusy || actionBusy || updateDispatchBusy || IsDisposed || PreviewOnly)return;
+        if(riskWatchBusy || savingGate || networkOperations>0 || actionBusy || updateDispatchBusy || IsDisposed || PreviewOnly)return;
         if(runtimeModeBox.SelectedIndex==3)return;
         riskWatchBusy=true;
         try {
@@ -879,17 +1201,30 @@ public sealed class ClaudeGuardWindow : Form {
     async Task RefreshRiskScoreAsync(bool checkConnectivity) {
         try {
             refreshScoreButton.Enabled=false;
-            var res=await RunNetworkEnvBridge("NetworkEnvRuntimeWatch","Auto",null,checkConnectivity,-1,null,null);
+            var res=await RunNetworkEnvBridge(HasProtectedSession()?"NetworkEnvRuntimeWatch":"NetworkEnvScore","Auto",null,checkConnectivity,-1,null,null);
             if(!IsDisposed && res!=null && res.RiskScore!=null)ApplyRiskScoreView(res.RiskScore);
         } catch {} finally { if(!IsDisposed)refreshScoreButton.Enabled=true; }
     }
     async Task SaveRiskGateConfigAsync() {
+        saveAgain=true;
+        if(savingGate)return;
+        savingGate=true;
         try {
-            string mode=RuntimeModeFromIndex(runtimeModeBox.SelectedIndex);
-            var res=await RunNetworkEnvBridge("NetworkEnvSetGate","Auto",null,false,(int)thresholdInput.Value,gateToggle.Checked,mode);
-            if(!IsDisposed && res!=null && res.RiskScore!=null)ApplyRiskScoreView(res.RiskScore);
-        } catch {}
+            while(saveAgain && !IsDisposed) {
+                saveAgain=false;
+                await Task.Delay(350);
+                if(saveAgain || IsDisposed)continue;
+                var result=await RunNetworkEnvBridge("NetworkEnvSetGate","Auto",null,false,
+                    (int)thresholdInput.Value,gateToggle.Checked,RuntimeModeFromIndex(runtimeModeBox.SelectedIndex));
+                if(!IsDisposed && !saveAgain) {
+                    if(result!=null && result.Success && result.RiskScore!=null)ApplyRiskScoreView(result.RiskScore);
+                    else trayHint.Text="网络设置未能保存，请重新检查设置。";
+                }
+            }
+        } catch {if(!IsDisposed)trayHint.Text="网络设置未能保存，请重试。";}
+        finally {savingGate=false;}
     }
+
     void RenderNetworkFixResult(UiResult res) {
         if(IsDisposed || res==null)return;
         if(res.RiskScore!=null)ApplyRiskScoreView(res.RiskScore);
@@ -915,7 +1250,9 @@ public sealed class ClaudeGuardWindow : Form {
         } catch {} finally { if(!IsDisposed){quickFixButton.Enabled=true;refreshScoreButton.Enabled=true;} }
     }
     async Task<UiResult> RunNetworkEnvBridge(string action, string proxyMode, string targetUrl, bool checkConnectivity, int threshold, bool? gateEnabled, string runtimeMode) {
-        return await Task.Run(delegate {
+        networkOperations++;
+        try {
+            return await Task.Run(delegate {
             string file = Path.Combine(root, "private", "ui-result-" + Guid.NewGuid().ToString("N") + ".json");
             try {
                 var sb = new StringBuilder();
@@ -924,7 +1261,13 @@ public sealed class ClaudeGuardWindow : Form {
                 sb.Append(" -ActionId ").Append(Guid.NewGuid().ToString("N"));
                 sb.Append(" -ResultFile \"").Append(file).Append("\"");
                 if (!String.IsNullOrEmpty(proxyMode)) sb.Append(" -ProxyMode ").Append(proxyMode);
-                if (!String.IsNullOrEmpty(targetUrl)) sb.Append(" -TargetUrl \"").Append(targetUrl.Replace("\"", "")).Append("\"");
+                if (!String.IsNullOrEmpty(targetUrl)) {
+                    Uri endpoint;
+                    if(!Uri.TryCreate(targetUrl,UriKind.Absolute,out endpoint) || endpoint.Scheme!=Uri.UriSchemeHttps ||
+                        !String.IsNullOrEmpty(endpoint.UserInfo) || targetUrl.IndexOfAny(new[]{'"','\\','\r','\n'})>=0)
+                        return new UiResult{Success=false,Message="请输入有效的 HTTPS 检测地址。"};
+                    sb.Append(" -TargetUrl \"").Append(endpoint.AbsoluteUri).Append("\"");
+                }
                 if (checkConnectivity) sb.Append(" -CheckConnectivity");
                 if (threshold >= 0) sb.Append(" -Threshold ").Append(threshold);
                 if (gateEnabled.HasValue) sb.Append(" -GateEnabled ").Append(gateEnabled.Value ? "True" : "False");
@@ -946,12 +1289,14 @@ public sealed class ClaudeGuardWindow : Form {
             } finally {
                 if (File.Exists(file)) File.Delete(file);
             }
-        });
+            });
+        } finally {networkOperations--;}
     }
     void ShowNetworkEnvDialog() {
         using (var dlg = new Form {
             Text = "非 TUN 网络环境评分与优化 · " + BuildVersion,
             ClientSize = new Size(808, 560),
+            AutoScroll = true, AutoScrollMinSize = new Size(808,560),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -1009,7 +1354,7 @@ public sealed class ClaudeGuardWindow : Form {
                 Size = new Size(772, 198),
                 View = View.Details,
                 FullRowSelect = true,
-                GridLines = true,
+                GridLines = false,
                 BackColor = CardBg,
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft YaHei UI", 9f)
@@ -1041,7 +1386,7 @@ public sealed class ClaudeGuardWindow : Form {
             var btnCliUserClear = new Button { Text = "清除用户级 CLI 代理", Location = new Point(338, 510), Size = new Size(158, 34) };
             var btnRuntimeWatch = new Button { Text = "立即动态巡检", Location = new Point(504, 510), Size = new Size(124, 34) };
             var btnClose = new Button { Text = "关闭", Location = new Point(698, 510), Size = new Size(92, 34), DialogResult = DialogResult.Cancel };
-            StylePrimaryButton(btnAutoFix, Color.FromArgb(22, 163, 74));
+            StylePrimaryButton(btnAutoFix, BrandTeal);
             StyleSecondaryButton(btnEnablePolicy);
             StyleSecondaryButton(btnRestorePolicy);
             StyleAccentOutlineButton(btnSafeBrowser, BrandIndigo);
@@ -1133,10 +1478,10 @@ public sealed class ClaudeGuardWindow : Form {
     public class HealthResult { public int SchemaVersion {get;set;} public string Time {get;set;} public string Status {get;set;} public string Reason {get;set;} public string RunId {get;set;} public int HostPid {get;set;} public string HostStarted {get;set;} public int SupervisorPid {get;set;} public string SupervisorStarted {get;set;} public string LastSafetyCheck {get;set;} public string LastEgressCheck {get;set;} public EgressResult LastVerifiedEgress {get;set;} public int ConsecutiveFailures {get;set;} public string NextProbe {get;set;} }
     public class EgressResult {public int VerifiedProbeCount {get;set;}public string CloudflareIp {get;set;}public string IpifyIp {get;set;}}
     public class HostIdentity {public string RunId {get;set;} public int HostPid {get;set;} public string HostStarted {get;set;} public int SupervisorPid {get;set;} public string SupervisorStarted {get;set;}public string ShellPath {get;set;}public string ScriptPath {get;set;}}
-    public class DeploymentResult {public ReliabilityResult Reliability {get;set;}public DesktopResult Desktop {get;set;}public CodeResult CodeGate {get;set;}public string ExpectedIp {get;set;}public string[] ExpectedIps {get;set;}}
+    public class DeploymentResult {public string UserSid {get;set;}public string[] CodePaths {get;set;}public ReliabilityResult Reliability {get;set;}public DesktopResult Desktop {get;set;}public CodeResult CodeGate {get;set;}public string ExpectedIp {get;set;}public string[] ExpectedIps {get;set;}}
     public class DesktopResult {public string Path {get;set;}public string Version {get;set;}}
-    public class CodeResult {public string Version {get;set;}}
-    public class ReliabilityResult {public string HostPath {get;set;}public string ShellPath {get;set;}public string SupervisorScript {get;set;}}
+    public class CodeResult {public string[] Roots {get;set;}public string Version {get;set;}}
+    public class ReliabilityResult {public string ShellHash {get;set;}public string HostPath {get;set;}public string ShellPath {get;set;}public string SupervisorScript {get;set;}}
     public class MaintenanceResult {public int SchemaVersion {get;set;}public string ActionId {get;set;}public string StageId {get;set;}public string ResultFile {get;set;}public string Status {get;set;}public string Phase {get;set;}public string StartedAt {get;set;}public string CompletedAt {get;set;}public int CoordinatorPid {get;set;}public string CoordinatorStarted {get;set;}public string CoordinatorPath {get;set;}public int WorkerPid {get;set;}public string WorkerStarted {get;set;}public string WorkerPath {get;set;}public bool RecoveryRequired {get;set;}public bool SupervisorSuspended {get;set;}public bool BaselineChanged {get;set;}public string Reason {get;set;}public string FailureKind {get;set;}}
     public class MaintenanceView {public bool BlockStart;public bool Observe;public bool Recover;public bool Completed;public bool Failed;public bool Held;public string Message;}
     public class MigrationResult {public bool Success {get;set;}public string ActionId {get;set;}public string StageId {get;set;}public string DesktopVersion {get;set;}public string CodeVersion {get;set;}}
@@ -1149,33 +1494,66 @@ public sealed class ClaudeGuardWindow : Form {
     public class DesktopCommandResult {public string CommandId {get;set;}public string Message {get;set;}}
 }
 public static class Launcher {
-    [STAThread] public static int Main(string[] args) {
-        Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-        string root=Path.GetDirectoryName(Path.GetDirectoryName(Application.ExecutablePath));
-        var lines=File.ReadAllLines(Path.Combine(root,"private","launcher-paths.txt"));
-        var window=new ClaudeGuardWindow(root,lines[0]);
-        if(args.Length==2 && args[0]=="--render-preview") {
-            window.PreviewOnly=true; window.ShowInTaskbar=false; window.StartPosition=FormStartPosition.Manual; window.Location=new Point(-30000,-30000);window.Show();Application.DoEvents();
-            using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,new Rectangle(0,0,window.Width,window.Height));image.Save(args[1]);}
-            window.Dispose();return 0;
+    static string ApprovedShell(string root) {
+        string path=File.ReadAllText(Path.Combine(root,"private","launcher-paths.txt")).Trim();
+        var state=new JavaScriptSerializer().Deserialize<ClaudeGuardWindow.DeploymentResult>(
+            File.ReadAllText(Path.Combine(root,"private","deployment.json")));
+        if(state==null || state.Reliability==null || !String.Equals(state.UserSid,System.Security.Principal.WindowsIdentity.GetCurrent().User.Value,StringComparison.Ordinal))
+            throw new InvalidDataException("当前账号与本机部署不匹配。");
+        if(!String.Equals(path,state.Reliability.ShellPath,StringComparison.OrdinalIgnoreCase) ||
+           !String.Equals(Path.GetFileName(path),"pwsh.exe",StringComparison.OrdinalIgnoreCase) ||
+           !String.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new InvalidDataException("请核对本机 PowerShell 7.4+ 安装路径。");
+        using(var stream=File.OpenRead(path))
+        using(var hash=System.Security.Cryptography.SHA256.Create()) {
+            string actual=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","");
+            if(!String.Equals(actual,state.Reliability.ShellHash,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("PowerShell 文件已变化，请重新核准本机部署。");
         }
-        if(args.Length==1 && args[0]=="--maintenance")window.MaintenanceViewOnly=true;
-        if(args.Length==1 && args[0]=="--status")window.StatusViewOnly=true;
-        bool created;
-        using(var single=new Mutex(true,"Local\\ClaudeProGuardLauncher-v1",out created)){
-            if(!created){
-                using(var self=Process.GetCurrentProcess()){
-                    foreach(var other in Process.GetProcessesByName(self.ProcessName)){using(other){
-                        try{if(other.Id!=self.Id && other.SessionId==self.SessionId &&
-                            String.Equals(other.MainModule.FileName,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase)){
-                            ClaudeGuardWindow.TryActivateWindow(other.Id);break;
-                        }}catch{}
-                    }}
+        return path;
+    }
+    [STAThread] public static int Main(string[] args) {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        string root=Path.GetDirectoryName(Path.GetDirectoryName(Application.ExecutablePath));
+        if(args.Length==2 && args[0]=="--render-preview") {
+            using(var window=new ClaudeGuardWindow(root,"")) {
+                window.PreviewOnly=true;
+                window.ShowInTaskbar=false;
+                window.StartPosition=FormStartPosition.Manual;
+                window.Location=new Point(-30000,-30000);
+                window.Show();
+                Application.DoEvents();
+                using(var image=new Bitmap(window.Width,window.Height)) {
+                    window.DrawToBitmap(image,new Rectangle(0,0,window.Width,window.Height));
+                    image.Save(args[1]);
                 }
-                window.Dispose();return 0;
             }
-            Application.Run(window);
+            return 0;
+        }
+        bool created;
+        using(var restore=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\ClaudeProGuardLauncher-Show-v1"))
+        using(var single=new Mutex(true,"Local\\ClaudeProGuardLauncher-v1",out created)) {
+            if(!created) {
+                restore.Set();
+                return 0;
+            }
+            string shell;
+            try {shell=ApprovedShell(root);}
+            catch(Exception ex) {
+                string message=ex is InvalidDataException?ex.Message:"本机部署未完成或配置无法读取。";
+                MessageBox.Show(message+"\n请在当前 Windows 设备上按 docs\\DEPLOYMENT.md 完成初始化后重试。",
+                    "ClaudeGuard · 设备检查",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                return 2;
+            }
+            using(var window=new ClaudeGuardWindow(root,shell)) {
+                window.MaintenanceViewOnly=args.Length==1 && args[0]=="--maintenance";
+                window.StatusViewOnly=args.Length==1 && args[0]=="--status";
+                window.AttachTray(restore);
+                Application.Run(window);
+            }
         }
         return 0;
     }
 }
+

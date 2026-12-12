@@ -12,6 +12,16 @@ public class UpdateWindowRunner {
   Application.EnableVisualStyles();
   foreach(float scale in new[]{1f,1.25f,1.5f,2f})using(var w=new ClaudeGuardWindow(args[0],"unused")){
    w.PreviewOnly=true;w.ShowInTaskbar=false;w.StartPosition=FormStartPosition.Manual;w.Location=new Point(-30000,-30000);w.Show();w.Scale(new SizeF(scale,scale));Application.DoEvents();
+   foreach(string tab in new[]{"protectionTab","deviceTab","versionsTab"}){
+    Field<Button>(w,tab).PerformClick();Application.DoEvents();
+    var shown=new List<Control>();
+    foreach(Control c in w.Controls)if(c.Visible){
+     if(!w.DisplayRectangle.Contains(c.Bounds))throw new Exception("Control outside scrollable area: "+c.Text);
+     foreach(var other in shown)if(c.Bounds.IntersectsWith(other.Bounds))throw new Exception("Overlapping controls: "+c.Text+" / "+other.Text);
+     shown.Add(c);
+    }
+    Require(Field<Label>(w,"installedVersions").Visible==(tab=="versionsTab")&&Field<Button>(w,"quickFixButton").Visible==(tab=="protectionTab")&&Field<Button>(w,"deviceCheck").Visible==(tab=="deviceTab"),"only-selected-page-visible-"+tab+"-at-"+scale);
+   }
    var status=Field<Label>(w,"status");foreach(string n in new[]{"launch","check","login","report","maintenance"}){var b=Field<Button>(w,n);Require(status.Bottom<b.Top,"status-does-not-cover-"+n+"-at-"+scale);}
    foreach(string n in new[]{"launch","check","login","report","maintenance","checkUpdates","downloadUpdates","installUpdates"}){var b=Field<Button>(w,n);Require(w.DisplayRectangle.Contains(b.Bounds),"complete-scrollable-"+n+"-bounds-at-"+scale);}
    w.RenderVersionInfo(Info());Require(Field<Button>(w,"downloadUpdates").Enabled,"fresh-release-allows-package-download-at-"+scale);
@@ -51,7 +61,34 @@ public class UpdateWindowRunner {
     try{
      Require(fake.WaitForInputIdle(5000)&&!fake.HasExited,"fixture-client-started-with-native-window");
      var refresh=w.GetType().GetMethod("RefreshClientState",BindingFlags.Instance|BindingFlags.NonPublic);refresh.Invoke(w,new object[0]);Require(Field<Button>(w,"launch").Text=="Claude 已打开","native-process-identity-updates-launch-button");
-     File.WriteAllText(closeFile,"close");Require(fake.WaitForExit(5000),"fixture-client-manually-closed");refresh.Invoke(w,new object[0]);Require(Field<Button>(w,"launch").Text=="打开 Claude","native-process-exit-refreshes-launch-button");
+     using(var signal=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset)){
+      w.AttachTray(signal);
+      var tray=Field<NotifyIcon>(w,"tray");
+      var exit=Field<ToolStripMenuItem>(w,"exitItem");
+      w.Close();Application.DoEvents();
+      Require(!w.Visible&&!w.IsDisposed&&tray.Visible,"window-close-keeps-tray");
+      var click=typeof(NotifyIcon).GetMethod("OnMouseClick",BindingFlags.NonPublic|BindingFlags.Instance);
+      click.Invoke(tray,new object[]{new MouseEventArgs(MouseButtons.Left,1,0,0,0)});
+      Require(w.Visible,"single-tray-click-restores");
+      w.Close();signal.Set();
+      var wait=System.Diagnostics.Stopwatch.StartNew();
+      while(!w.Visible&&wait.ElapsedMilliseconds<3000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+      Require(w.Visible,"second-instance-signal-restores-hidden-form");
+      exit.PerformClick();
+      Require(!w.Visible&&Field<bool>(w,"awaitingExit")&&!fake.HasExited,"exit-defers-for-live-desktop");
+      exit.PerformClick();
+      Require(!Field<bool>(w,"awaitingExit")&&!fake.HasExited,"cancel-pending-exit");
+      File.WriteAllText(Path.Combine(args[0],"private","deployment.json"),new JavaScriptSerializer().Serialize(new {Desktop=new {Path="unrelated"},CodePaths=new[]{fakePath}}));
+      exit.PerformClick();
+      Require(Field<bool>(w,"awaitingExit")&&!fake.HasExited,"exit-defers-for-local-code-alone");
+      File.WriteAllText(closeFile,"close");Require(fake.WaitForExit(5000),"fixture-client-manually-closed");refresh.Invoke(w,new object[0]);Require(Field<Button>(w,"launch").Text=="打开 Claude","native-process-exit-refreshes-launch-button");
+      var tick=w.GetType().GetMethod("RefreshDashboard",BindingFlags.Instance|BindingFlags.NonPublic);
+      w.GetType().GetField("actionBusy",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(w,true);
+      tick.Invoke(w,null);Require(!w.IsDisposed,"exit-waits-for-inflight-operation");
+      w.GetType().GetField("actionBusy",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(w,false);
+      tick.Invoke(w,null);
+      Require(w.IsDisposed&&Field<NotifyIcon>(w,"tray")==null,"pending-exit-removes-tray-when-idle");
+     }
     }finally{if(!fake.HasExited){fake.Kill();fake.WaitForExit(5000);}}
    }
    w.Close();

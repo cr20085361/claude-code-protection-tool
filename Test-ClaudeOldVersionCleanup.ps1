@@ -41,7 +41,7 @@ try {
         $root1=Join-Path $Fixture 'caches\roaming\claude-code'
         $root2=Join-Path $Fixture 'caches\localcache\claude-code'
         $root3=Join-Path $Fixture 'caches\claudedata\claude-code'
-        $curHash='e781a361fa4853d38a335920f216f3e38add1190326f6f212c2a2a3208dd6126'
+        $curHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]::new(2048))).ToLowerInvariant()
         $oldHash='b4d854cb6e07653fc991876cd5af2fbf848ffdc2a6e1fea49672671a3c5af550'
         $curCodePaths=@(
             (Join-Path $root1 '2.1.341\e781a361fa48\claude.exe'),
@@ -184,9 +184,21 @@ try {
         Require ($nonAdminDry.Success -and $nonAdminDry.FirewallCleanupSkippedReason -eq 'RequiresAdministrator' -and $nonAdminDry.RemovedFirewallRuleCount -eq 0) 'non-admin-skips-firewall-gracefully'
         $script:MockAdmin=$true
 
+        Write-SizedFile $curPayloadZst 32
+        $corrupt=Invoke-GuardOldVersionCleanup -Root $Fixture -DryRun
+        Require ([IO.Path]::GetFileName($curPayloadExe) -notin $corrupt.DeletedPayloads.Name) 'corrupt-recovery-archive-preserves-current-binary'
+        Write-SizedFile $curPayloadZst 2048
+        foreach($path in @(($pkgOld+'.part'),($pkgInstalled+'.part'),($pkgPending+'.part'))){
+            Write-SizedFile $path 128
+        }
+        foreach($path in @(($pkgOld+'.part'),($pkgInstalled+'.part'))){
+            [IO.File]::SetLastWriteTimeUtc($path,[datetime]::UtcNow.AddDays(-4))
+        }
+
         # Case 5: Real cleanup in isolated fixture
         $res=Invoke-GuardOldVersionCleanup -Root $Fixture -IncludeFirewall $true -KeepOperationIds @($keepOpId) -KeepStageIds @($keepStageId) -KeepResultFiles @($keepResultFile)
         Require ($res.Success -and -not $res.DryRun) 'real-fixture-cleanup-succeeds'
+        Require (-not (Test-Path -LiteralPath ($pkgOld+'.part')) -and (Test-Path -LiteralPath ($pkgInstalled+'.part')) -and (Test-Path -LiteralPath ($pkgPending+'.part'))) 'only-stale-unreferenced-partials-removed'
         Require (-not (Test-Path -LiteralPath $pkgOld) -and -not (Test-Path -LiteralPath $pkgInstalled) -and -not (Test-Path -LiteralPath $pkgPending)) 'installed-and-old-msix-deleted'
         Require (-not (Test-Path -LiteralPath $oldPayloadExe) -and -not (Test-Path -LiteralPath $oldPayloadZst) -and -not (Test-Path -LiteralPath $legacyOfficial) -and -not (Test-Path -LiteralPath $curPayloadExe)) 'old-and-redundant-uncompressed-code-payloads-deleted'
         Require (Test-Path -LiteralPath $curPayloadZst) 'current-approved-code-zst-preserved'

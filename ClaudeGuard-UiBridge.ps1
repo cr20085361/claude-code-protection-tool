@@ -9,9 +9,17 @@ param(
     [int]$Threshold=-1,
     [ValidateSet('Unchanged','True','False')][string]$GateEnabled='Unchanged',
     [ValidateSet('','AutoHealAndWarn','StrictTerminate','WarnOnly','Disabled')][string]$RuntimeEnforcementMode='',
-    [switch]$BypassRiskGate
+    [switch]$BypassRiskGate,
+    [switch]$CheckBeforeMaintenance,
+    [switch]$LoginFromPipe
 )
 $ErrorActionPreference='Stop'
+if($LoginFromPipe){
+    if($Action -ne 'Login' -or -not [Console]::IsInputRedirected){throw 'Login requires a private input pipe.'}
+    $reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8)
+    try{$loginUrl=$reader.ReadToEnd()}finally{$reader.Dispose()}
+    if([string]::IsNullOrWhiteSpace($loginUrl) -or $loginUrl.Length -gt 16384 -or $loginUrl -match '[\r\n\x00]'){throw 'Invalid login link.'}
+}
 Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard.psm1') -Force
 if($ResultFile){
     $ResultFile=[IO.Path]::GetFullPath($ResultFile)
@@ -190,6 +198,13 @@ try {
     $result.SessionVerified=Test-GuardLocalCodeAcceptance
     $existing=@(Get-GuardDesktopProcesses)
     if($Action -in @('Start','Check','Login')){
+        # Old deployments may predate auxiliary executable coverage. A healthy
+        # worker only attests to the paths in its current deployment record.
+        $registered=@(Get-GuardAuxiliaryPaths $d)
+        $discovered=@(Get-GuardDesktopAuxiliaryExecutables $d.Desktop.Path)
+        if($registered.Count -ne $discovered.Count -or @($discovered|Where-Object {$_ -notin $registered}).Count){
+            throw 'AuxiliaryCoverageChanged: Desktop 辅助程序的防护清单已变化，请退出 Claude 后点击“维护版本”。'
+        }
         $maintenanceState=Get-GuardMaintenanceSnapshot
         if(-not ($maintenanceState.Active -or $maintenanceState.Interrupted -or ($maintenanceState.Operation -and $maintenanceState.Operation.RecoveryRequired))){
             $currentHealth=Get-GuardSupervisorSnapshot
@@ -199,6 +214,13 @@ try {
     }
     if($Action -eq 'Update') {
         $snapshot=Get-GuardMaintenanceSnapshot
+        $device=$null
+        if($CheckBeforeMaintenance -and -not $snapshot.Active -and -not $snapshot.Interrupted -and
+            $snapshot.Operation -and $snapshot.Operation.Status -eq 'Completed' -and -not $snapshot.Operation.RecoveryRequired -and
+            -not (Test-Path -LiteralPath (Get-GuardPath 'private\safety-hold.json'))){
+            $device=& (Join-Path $PSScriptRoot 'Test-ClaudeDevice.ps1') -AsObject
+            $snapshot=Get-GuardMaintenanceSnapshot
+        }
         if($snapshot.Active){
             Set-GuardUiMaintenanceBinding $ActionId $snapshot.Operation.ActionId
             $result=Wait-VersionMaintenance $snapshot.Operation.ActionId
@@ -217,6 +239,14 @@ try {
                 do{$op=Read-GuardMaintenanceOperation $id;if($op.WorkerPid -eq $p.Id -or $p.HasExited){break};Start-Sleep -Milliseconds 200}while($startup.Elapsed.TotalSeconds -lt 15)
                 $result=Wait-VersionMaintenance $id $p
             }finally{$p.Dispose()}
+        }elseif($device -and $device.Passed -and $device.DeploymentHash -eq (Get-GuardHash (Get-GuardPath 'private\deployment.json'))){
+            $result.Success=$true
+            $result.SupervisorVerified=$true
+            $result.SupervisorStatus=$device.Snapshot.Health.Status
+            $result.SupervisorTime=$device.Snapshot.Health.Time
+            $result.SupervisorRunId=$device.Snapshot.Health.RunId
+            $result.Phase='VerifiedCurrent'
+            $result.Message='本机版本、防护规则和恢复包均已核验，无需重新安装。'
         }else{
             if($existing.Count -or @(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -in @($d.CodePaths)}).Count){throw 'Exit Claude and local Code before migration.'}
             $createdOperation=$ActionId
@@ -283,12 +313,14 @@ try {
         Assert-GuardFirewall
         Start-GuardProxy -DeadlineUtc $deadline
         $null=Get-GuardVerifiedEgress
-        $linkFile=Get-GuardPath 'private\login-link.json'
-        try{
-            $link=Read-GuardJson $linkFile
-            & (Join-Path $PSScriptRoot 'Start-ClaudeLoginBrowser.ps1') -Url $link.Url
-            $result.Message='专用登录浏览器已打开。请自行完成官方登录。'
-        }finally{if(Test-Path -LiteralPath $linkFile){Remove-Item -LiteralPath $linkFile}}
+        if(-not $LoginFromPipe){
+            # Existing launchers may still use the legacy handoff during a rolling upgrade.
+            $linkFile=Get-GuardPath 'private\login-link.json'
+            try{$loginUrl=(Read-GuardJson $linkFile).Url}
+            finally{if(Test-Path -LiteralPath $linkFile){Remove-Item -LiteralPath $linkFile}}
+        }
+        & (Join-Path $PSScriptRoot 'Start-ClaudeLoginBrowser.ps1') -Url $loginUrl
+        $result.Message='专用登录浏览器已打开。请自行完成官方登录。'
     } else {
         $m=Get-GuardMaintenanceSnapshot;if($m.Active -or $m.Interrupted -or ($m.Operation -and $m.Operation.RecoveryRequired)){throw 'MaintenanceInterrupted: 维护尚未结束，请先接续维护。'}
         Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard-Runtime.psm1')
@@ -321,7 +353,11 @@ try {
 } catch {
     $result.Success=$false
     $detail=$_.Exception.Message
-    if($detail -match '^Desktop updated'){
+    if($detail -match '^AuxiliaryCoverageChanged: (.+)$'){
+        $result.FailureKind='UpgradeRequired'
+        $result.Message=$Matches[1]
+    }
+    elseif($detail -match '^Desktop updated'){
         $result.FailureKind='UpgradeRequired'
         $result.Message='Claude 已自动更新：'+$result.ApprovedVersion+' → '+$result.InstalledVersion+'。新版本防护待迁移，请完全退出 Claude 后点击“维护版本”。'
     }

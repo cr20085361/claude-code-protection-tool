@@ -61,8 +61,7 @@ try{
             Start-Sleep -Seconds 3
             $labels=Read-Labels $window
             if(@($labels|Where-Object {$_ -match '版本维护中|正在恢复并核验'}).Count){$result.AmberProgressObserved=$true}
-            $null=$p.CloseMainWindow();if(-not $p.WaitForExit(10000)){throw 'Actual launcher did not close during maintenance.'}
-            $p=Start-Process -FilePath $exe -WorkingDirectory $ProjectRoot -WindowStyle Normal -PassThru
+            & (Join-Path $ProjectRoot 'Test-ClaudeTrayRestore.ps1') -Launcher $p
             $window=Get-Window $p;$reopened=$true;$result.CloseReopenDuringMaintenance=$true
             Start-Sleep -Seconds 3
             if(@(Get-GuardDesktopProcesses).Count){throw 'Reopened launcher auto-started Claude during maintenance.'}
@@ -79,9 +78,9 @@ try{
     $result.Labels=Read-Labels $window
     if(-not @($result.Labels|Where-Object {$_ -match '版本维护完成'}).Count){throw 'Actual maintenance completion label missing.'}
     $started=Get-Date;Click-Button $window '重新检查';$null=Wait-UiResult $started;$result.CheckPassed=$true
-    $null=$p.CloseMainWindow();if(-not $p.WaitForExit(10000)){throw 'Actual completed launcher did not close.'}
-    $started=Get-Date;$p=Start-Process -FilePath $exe -WorkingDirectory $ProjectRoot -WindowStyle Normal -PassThru
-    $window=Get-Window $p;$null=Wait-UiResult $started;$result.FinalCloseReopenStartPassed=$true
+    & (Join-Path $ProjectRoot 'Test-ClaudeTrayRestore.ps1') -Launcher $p
+    $window=Get-Window $p;$started=Get-Date;Click-Button $window '打开 Claude'
+    $null=Wait-UiResult $started;$result.FinalCloseReopenStartPassed=$true
     Start-Sleep -Seconds 3
     $result['FinalLabels']=Read-Labels $window
     $dpi=[MaintenanceNativeWindow]::SetThreadDpiAwarenessContext([IntPtr](-1));$rect=New-Object MaintenanceNativeWindow+Rect

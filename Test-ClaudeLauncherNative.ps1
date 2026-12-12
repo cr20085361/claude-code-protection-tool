@@ -55,9 +55,8 @@ try {
     if([GuardWindowCapture]::SendMessageTimeout([IntPtr]$button[0].Current.NativeWindowHandle,245,[IntPtr]::Zero,[IntPtr]::Zero,2,2000,[ref]$clickResult) -eq [IntPtr]::Zero){throw 'Actual native Recheck click timed out.'}
     $result['RecheckClickMethod']='Verified native BUTTON BM_CLICK'
     $r=Wait-Result $started;$result.CheckPassed=$true
-    $null=$p.CloseMainWindow();if(-not $p.WaitForExit(10000)){throw 'Launcher did not close.'}
-    $started=Get-Date;$p=Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Normal -PassThru
-    $window=Get-Window $p;$r=Wait-Result $started;$result.CloseReopenPassed=$true
+    & (Join-Path $root 'Test-ClaudeTrayRestore.ps1') -Launcher $p
+    $window=Get-Window $p;$result.CloseReopenPassed=$true
     Start-Sleep -Seconds 3
     $texts=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
     $result.Labels=@($texts|Where-Object {$_.Current.ClassName -like 'WindowsForms10.STATIC*'}|ForEach-Object {$_.Current.Name})

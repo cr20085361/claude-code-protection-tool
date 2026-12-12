@@ -35,7 +35,8 @@ try{
     $ui=Get-InstalledWindow;$deadline=[datetime]::UtcNow.AddSeconds(60)
     do{$download=Get-Button $ui.Window '下载官方包';if($download.Count -eq 1 -and $download[0].Current.IsEnabled){break};Start-Sleep -Milliseconds 250}while([datetime]::UtcNow -lt $deadline)
     if($download.Count -ne 1 -or -not $download[0].Current.IsEnabled){throw 'Official download button unavailable.'}
-    $status=@(Get-Controls $ui.Window|Where-Object {$_.Current.ClassName -like 'WindowsForms10.STATIC*' -and $_.Current.BoundingRectangle.Height -ge 140 -and $_.Current.BoundingRectangle.Width -gt 1000})
+    $bounds=$ui.Window.Current.BoundingRectangle
+    $status=@(Get-Controls $ui.Window|Where-Object {$_.Current.ClassName -like 'WindowsForms10.STATIC*' -and $_.Current.BoundingRectangle.Height -gt 0.10*$bounds.Height -and $_.Current.BoundingRectangle.Width -gt 0.80*$bounds.Width})
     if($status.Count -ne 1){throw 'Expected actual top status label.'}
     $buttons=@(Get-Controls $ui.Window|Where-Object {$_.Current.ClassName -like 'WindowsForms10.BUTTON*' -and $_.Current.Name -in @('Claude 已打开','打开 Claude','重新检查','登录链接','查看说明','维护版本')})
     if($buttons.Count -ne 5 -or @($buttons|Where-Object {$status[0].Current.BoundingRectangle.Bottom -ge $_.Current.BoundingRectangle.Top}).Count){throw 'Top button border still covered.'}
@@ -51,12 +52,8 @@ try{
     }while([datetime]::UtcNow -lt $deadline)
     if(-not $op -or [datetimeoffset]$op.StartedAt -lt $clicked -or $op.Status -ne 'Downloading' -or $op.DownloadedBytes -le 1048576){throw 'Actual download progress not observed.'}
     $id=$op.Id;$result['OperationId']=$id;$result['ProgressScreenshot']=Save-Window $ui.Process 'desktop-update-download-progress.png'
-    $null=$ui.Process.CloseMainWindow();if(-not $ui.Process.WaitForExit(10000)){throw 'Launcher did not close.'}
+    & (Join-Path $PSScriptRoot 'Test-ClaudeTrayRestore.ps1') -Launcher $ui.Process
     if(-not (Test-GuardMaintenanceProcess $op.WorkerPid $op.WorkerStarted $op.WorkerPath)){throw 'Download worker did not survive GUI close.'}
-    $p=Start-Process -FilePath (Join-Path $PSScriptRoot 'runtime\ClaudeProGuard.exe') -WorkingDirectory $PSScriptRoot -WindowStyle Normal -PassThru
-    $deadline=[datetime]::UtcNow.AddSeconds(20)
-    do{$p.Refresh();if($p.MainWindowHandle -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 200}while([datetime]::UtcNow -lt $deadline)
-    if($p.MainWindowHandle -eq [IntPtr]::Zero){throw 'Reopened launcher unavailable.'}
     $ui=Get-InstalledWindow
     if((Read-ClaudeDesktopUpdate $PSScriptRoot).Id -ne $id){throw 'Reopened launcher lost download correlation.'}
     $result.DownloadCloseReopen=$true

@@ -6,13 +6,13 @@ if(-not $versionCheck.Passed){throw 'Iteration version consistency check failed.
 Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard.psm1') -Force
 $d=Get-GuardState
 $pwsh=Get-GuardApprovedShellPath
-Add-Type -AssemblyName System.Drawing
-$icon=[Drawing.Icon]::ExtractAssociatedIcon((Get-GuardDesktop).Path)
-try{$stream=[IO.File]::Create((Get-GuardPath 'runtime\claude-guard.ico'));try{$icon.Save($stream)}finally{$stream.Dispose()}}finally{$icon.Dispose()}
+$iconPath=Join-Path $PSScriptRoot 'ClaudeGuard.ico'
+if((Get-FileHash -LiteralPath $iconPath).Hash -ne 'BE37616997C75515CF43E2AC7A8805B05D4EC117BCB1F9341E253D2A492B5EAC'){throw 'ClaudeGuard icon integrity check failed.'}
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $exe=Get-GuardPath 'runtime\ClaudeProGuard.exe'
 $hostExe=Get-GuardPath 'runtime\ClaudeSupervisorHost.exe'
 if(@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -in @($exe,$hostExe)}).Count){throw 'Stop the safety launcher and owned supervisor host before compiling their executables.'}
+Copy-Item -LiteralPath $iconPath -Destination (Get-GuardPath 'runtime\claude-guard.ico') -Force
 & $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/win32icon:'+(Get-GuardPath 'runtime\claude-guard.ico')) ('/out:'+$exe) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
 if($LASTEXITCODE -ne 0){throw 'GUI launcher compilation failed.'}
 & $compiler /nologo /target:winexe /platform:x64 /reference:System.Web.Extensions.dll ('/out:'+$hostExe) (Join-Path $PSScriptRoot 'ClaudeSupervisorHost.cs')
