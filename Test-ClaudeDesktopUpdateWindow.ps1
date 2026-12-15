@@ -12,7 +12,7 @@ public class UpdateWindowRunner {
   Application.EnableVisualStyles();
   foreach(float scale in new[]{1f,1.25f,1.5f,2f})using(var w=new ClaudeGuardWindow(args[0],"unused")){
    w.PreviewOnly=true;w.ShowInTaskbar=false;w.StartPosition=FormStartPosition.Manual;w.Location=new Point(-30000,-30000);w.Show();w.Scale(new SizeF(scale,scale));Application.DoEvents();
-   foreach(string tab in new[]{"protectionTab","deviceTab","versionsTab"}){
+   foreach(string tab in new[]{"usageTab","protectionTab","deviceTab","versionsTab"}){
     Field<Button>(w,tab).PerformClick();Application.DoEvents();
     var shown=new List<Control>();
     foreach(Control c in w.Controls)if(c.Visible){
@@ -20,7 +20,7 @@ public class UpdateWindowRunner {
      foreach(var other in shown)if(c.Bounds.IntersectsWith(other.Bounds))throw new Exception("Overlapping controls: "+c.Text+" / "+other.Text);
      shown.Add(c);
     }
-    Require(Field<Label>(w,"installedVersions").Visible==(tab=="versionsTab")&&Field<Button>(w,"quickFixButton").Visible==(tab=="protectionTab")&&Field<Button>(w,"deviceCheck").Visible==(tab=="deviceTab"),"only-selected-page-visible-"+tab+"-at-"+scale);
+    Require(Field<Button>(w,"syncUsage").Visible==(tab=="usageTab")&&Field<Label>(w,"installedVersions").Visible==(tab=="versionsTab")&&Field<Button>(w,"quickFixButton").Visible==(tab=="protectionTab")&&Field<Button>(w,"deviceCheck").Visible==(tab=="deviceTab"),"only-selected-page-visible-"+tab+"-at-"+scale);
    }
    var status=Field<Label>(w,"status");foreach(string n in new[]{"launch","check","login","report","maintenance"}){var b=Field<Button>(w,n);Require(status.Bottom<b.Top,"status-does-not-cover-"+n+"-at-"+scale);}
    foreach(string n in new[]{"launch","check","login","report","maintenance","checkUpdates","downloadUpdates","installUpdates"}){var b=Field<Button>(w,n);Require(w.DisplayRectangle.Contains(b.Bounds),"complete-scrollable-"+n+"-bounds-at-"+scale);}
@@ -106,7 +106,7 @@ $dll=Join-Path $scratch 'UI.dll';$exe=Join-Path $scratch 'Runner.exe';$result=Jo
 try{
     & $csc /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll ('/out:'+(Join-Path $scratch 'runtime\Claude.exe')) $client
     if($LASTEXITCODE){throw 'Fixture client compile failed.'}
-    & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
+    & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (& (Join-Path $PSScriptRoot 'Get-ClaudeLauncherCompilerArgs.ps1'))
     if($LASTEXITCODE){throw 'Update window compile failed.'}
     & $csc /nologo /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/reference:'+$dll) ('/out:'+$exe) $runner
     if($LASTEXITCODE){throw 'Update window runner compile failed.'}

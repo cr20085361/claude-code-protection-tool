@@ -43,12 +43,12 @@ public static class DpiProbe {
                 Check(Screen.FromHandle(w.Handle).DeviceName==screen.DeviceName,"Monitor selection");
                 var body=Get(w,"runtimeVersions");
                 Check(Math.Abs(body.Font.Size-9.5f*dpi/72)<0.05 && TextRenderer.MeasureText(body.Text,body.Font).Height<=body.Height,"Body text on "+screen.DeviceName);
-                var target=new Size((720*dpi+48)/96,(526*dpi+48)/96);
+                var target=new Size((720*dpi+48)/96,(682*dpi+48)/96);
                 Check(w.AutoScrollMinSize==target,"Native layout on "+screen.DeviceName);
                 if(w.Width<area.Width && w.Height<area.Height)
                     Check(w.ClientSize==target,"Native frame on "+screen.DeviceName);
                 using(var bitmap=new Bitmap(w.Width,w.Height)) {
-                    foreach(string name in new[]{"deviceTab","protectionTab","versionsTab"}) {
+                    foreach(string name in new[]{"usageTab","deviceTab","protectionTab","versionsTab"}) {
                         ((Button)Get(w,name)).PerformClick();
                         Application.DoEvents();
                         w.DrawToBitmap(bitmap,new Rectangle(Point.Empty,w.Size));
@@ -86,15 +86,31 @@ public static class DpiProbe {
                 foreach(int dpi in steps) {
                     layout.Invoke(w,new object[]{dpi,new Rectangle(0,0,5000,3500)});
                     Application.DoEvents();
-                    Check(w.ClientSize==new Size((720*dpi+48)/96,(526*dpi+48)/96),"Client area at "+dpi+" "+w.ClientSize);
+                    var canvas=new Size((720*dpi+48)/96,(682*dpi+48)/96);
+                    var frame=(Size)type.BaseType.GetMethod("WindowSizeFor",Private).Invoke(w,new object[]{canvas,GetDpiForWindow(w.Handle)});
+                    var limit=SystemInformation.MaxWindowTrackSize;
+                    Check(w.AutoScrollMinSize==canvas && w.DisplayRectangle.Size==canvas,"Full content at "+dpi+" "+w.DisplayRectangle);
+                    if(frame.Width<=limit.Width && frame.Height<=limit.Height) {
+                        Check(w.ClientSize==canvas,"Client area at "+dpi+" "+w.ClientSize);
+                    } else {
+                        // WinForms clamps a top-level window to the physical system limit even in a simulated 5000px work area.
+                        Check(w.Size==new Size(Math.Min(limit.Width,frame.Width),Math.Min(limit.Height,frame.Height)),
+                              "OS frame limit at "+dpi+" "+w.Size+" "+limit+" "+frame);
+                        Check((w.ClientSize.Width>=canvas.Width || w.HorizontalScroll.Visible) &&
+                              (w.ClientSize.Height>=canvas.Height || w.VerticalScroll.Visible),"Scrollable full content at "+dpi);
+                    }
                     Check(status.Font.Unit==GraphicsUnit.Pixel && Math.Abs(status.Font.Size-10f*dpi/72)<0.05,"Font at "+dpi);
-                    foreach(string field in new[]{"runtimeVersions","networkCaption","deviceReport","check"}) {
+                    foreach(string field in new[]{"runtimeVersions","networkCaption","deviceReport","check","gift","syncUsage"}) {
                         var text=Get(w,field);
                         Check(text.Font.Unit==GraphicsUnit.Pixel && Math.Abs(text.Font.Size-9.5f*dpi/72)<0.05,
                               "Explicit and inherited body fonts at "+dpi+" "+field);
                     }
+                    var rows=(Control[])type.GetField("strips",Private).GetValue(w);
+                    Check(rows[0].Width==(664*dpi+48)/96 && rows[0].Height==(100*dpi+48)/96 &&
+                          rows[1].Width==rows[2].Width && rows[1].Top==rows[2].Top &&
+                          rows[2].Bottom<Get(w,"gift").Top,"Dashboard layout at "+dpi);
                     Check(launch.Left==(28*dpi+48)/96 && launch.Bottom==(224*dpi+48)/96,"Button bounds at "+dpi);
-                    foreach(string tab in new[]{"deviceTab","protectionTab","versionsTab"}) {
+                    foreach(string tab in new[]{"usageTab","deviceTab","protectionTab","versionsTab"}) {
                         ((Button)Get(w,tab)).PerformClick();
                         Application.DoEvents();
                         var visible=new List<Control>();
@@ -102,7 +118,7 @@ public static class DpiProbe {
                             Check(w.DisplayRectangle.Contains(c.Bounds),"Outside at "+dpi+" "+c.Text);
                             foreach(var prev in visible)Check(!prev.Bounds.IntersectsWith(c.Bounds),"Overlap at "+dpi+" "+c.Text+" / "+prev.Text);
                             visible.Add(c);
-                            if(c is Button || c==Get(w,"toolBuildVersion") || c==Get(w,"trayHint")) {
+                            if(c is Button || c==Get(w,"toolBuildVersion") || c==Get(w,"trayHint") || c==Get(w,"clocks")) {
                                 var size=TextRenderer.MeasureText(c.Text,c.Font,Size.Empty,TextFormatFlags.SingleLine);
                                 Check(size.Width<=c.Width && size.Height<=c.Height,"Text clipped at "+dpi+" "+c.Text);
                             }

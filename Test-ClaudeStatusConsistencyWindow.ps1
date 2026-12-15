@@ -271,7 +271,7 @@ try {
         Copy-Item -LiteralPath $actual -Destination $assembly
     }else{
         $assembly=Join-Path $scratch 'runtime\StatusConsistencyUI.dll'
-        & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$assembly) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
+        & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$assembly) (& (Join-Path $PSScriptRoot 'Get-ClaudeLauncherCompilerArgs.ps1'))
         if($LASTEXITCODE){throw 'Status consistency UI compilation failed.'}
     }
     $assemblyHash=(Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash

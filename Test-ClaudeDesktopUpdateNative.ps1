@@ -33,10 +33,13 @@ $result=[ordered]@{Time=(Get-Date -Format o);Passed=$false;ActualNativeWindow=$t
 try{
     $desktopBefore=@(Get-GuardDesktopProcesses|ForEach-Object {$p=Get-Process -Id $_.ProcessId;[pscustomobject]@{Id=$p.Id;Path=$p.Path;Started=$p.StartTime.ToUniversalTime().ToString('o')}})
     $ui=Get-InstalledWindow;$deadline=[datetime]::UtcNow.AddSeconds(60)
+    $tabs=Get-Button $ui.Window '版本与更新'
+    if(@($tabs).Count -ne 1){throw 'Expected versions tab.'}
+    @($tabs)[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     do{$download=Get-Button $ui.Window '下载官方包';if($download.Count -eq 1 -and $download[0].Current.IsEnabled){break};Start-Sleep -Milliseconds 250}while([datetime]::UtcNow -lt $deadline)
     if($download.Count -ne 1 -or -not $download[0].Current.IsEnabled){throw 'Official download button unavailable.'}
     $bounds=$ui.Window.Current.BoundingRectangle
-    $status=@(Get-Controls $ui.Window|Where-Object {$_.Current.ClassName -like 'WindowsForms10.STATIC*' -and $_.Current.BoundingRectangle.Height -gt 0.10*$bounds.Height -and $_.Current.BoundingRectangle.Width -gt 0.80*$bounds.Width})
+    $status=@(Get-Controls $ui.Window|Where-Object {$_.Current.ClassName -like 'WindowsForms10.STATIC*' -and $_.Current.AutomationId -eq 'ProtectionStatus' -and $_.Current.BoundingRectangle.Width -gt 0.80*$bounds.Width})
     if($status.Count -ne 1){throw 'Expected actual top status label.'}
     $buttons=@(Get-Controls $ui.Window|Where-Object {$_.Current.ClassName -like 'WindowsForms10.BUTTON*' -and $_.Current.Name -in @('Claude 已打开','打开 Claude','重新检查','登录链接','查看说明','维护版本')})
     if($buttons.Count -ne 5 -or @($buttons|Where-Object {$status[0].Current.BoundingRectangle.Bottom -ge $_.Current.BoundingRectangle.Top}).Count){throw 'Top button border still covered.'}

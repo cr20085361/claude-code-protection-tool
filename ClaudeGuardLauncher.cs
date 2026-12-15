@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.13.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.13.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.15.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.15.0.0")]
 
 // The launcher is a single .NET Framework EXE. Opt in before the first HWND,
 // without relying on a machine setting or an adjacent .exe.config file.
@@ -198,8 +198,8 @@ public class GuardDpiForm : Form {
     }
 }
 
-public sealed class ClaudeGuardWindow : GuardDpiForm {
-    public const string BuildVersion="v1.13.2";
+public sealed partial class ClaudeGuardWindow : GuardDpiForm {
+    public const string BuildVersion="v1.15.0";
     static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
@@ -391,13 +391,14 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
     }
     void SelectPage(int page) {
         selectedPage=page;
-        var tabs=new[]{versionsTab,protectionTab,deviceTab};
+        otherPageUsage.Visible=page!=3;
+        var tabs=PageTabs();
         SuspendLayout();
         for(int i=0;i<pages.Length;i++) {
             bool selected=i==page;
             foreach(var control in pages[i])control.Visible=selected;
             tabs[i].ForeColor=selected?BrandTeal:TextSecondary;
-            tabs[i].BackColor=selected?Wash:CardBg;
+            tabs[i].BackColor=CardBg;
             tabs[i].AccessibleDescription=selected?"当前页":null;
         }
         ResumeLayout();
@@ -415,8 +416,13 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
         using(var line=new Pen(CardBorder,Px(1))) {
             g.DrawLine(line,pad,versionsTab.Top-Px(12),right,versionsTab.Top-Px(12));
             g.DrawLine(line,pad,trayHint.Top-Px(7),right,trayHint.Top-Px(7));
+            g.DrawLine(line,pad,versionsTab.Bottom,right,versionsTab.Bottom);
+            if(selectedPage==3 && strips[1].Visible){
+                int split=(strips[1].Right+strips[2].Left)/2;
+                g.DrawLine(line,split,strips[1].Top+Px(5),split,strips[1].Bottom-Px(8));
+            }
         }
-        var selected=selectedPage==0?versionsTab:selectedPage==1?protectionTab:deviceTab;
+        var selected=PageTabs()[selectedPage];
         using(var mark=new Pen(BrandTeal,Px(2)))g.DrawLine(mark,selected.Left+Px(10),selected.Bottom,selected.Right-Px(10),selected.Bottom);
         int radius=Math.Max(5,headline.Height/7);
         int y=headline.Top+headline.Height/2;
@@ -452,7 +458,7 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
         StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle;
         MaximizeBox=false;
-        ClientSize=new Size(720,526);
+        ClientSize=new Size(720,682);
         AutoScroll=true;
         AutoScrollMinSize=ClientSize;
         var logo=new PictureBox {Bounds=new Rectangle(26,18,38,38),SizeMode=PictureBoxSizeMode.Zoom,AccessibleName="ClaudeGuard"};
@@ -486,13 +492,15 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
             try {Process.Start(new ProcessStartInfo(Path.Combine(root,"一键使用说明.txt")){UseShellExecute=true});}
             catch {trayHint.Text="无法打开使用说明，请检查安装目录和文本文件关联。";}
         };
-        PlaceButton(versionsTab,"版本与更新",28,252,126,36);
-        PlaceButton(protectionTab,"网络防护",162,252,112,36);
-        PlaceButton(deviceTab,"设备自检",282,252,112,36);
-        foreach(var tab in new[]{versionsTab,protectionTab,deviceTab}) {
+        PlaceButton(usageTab,"用量与会话",28,252,104,36);
+        PlaceButton(versionsTab,"版本与更新",139,252,104,36);
+        PlaceButton(protectionTab,"网络防护",250,252,96,36);
+        PlaceButton(deviceTab,"设备自检",353,252,96,36);
+        foreach(var tab in PageTabs()) {
             tab.FlatAppearance.BorderSize=0;
             tab.Font=new Font("Microsoft YaHei UI",9.75f,FontStyle.Bold);
         }
+        usageTab.Click+=delegate {SelectPage(3);};
         versionsTab.Click+=delegate {SelectPage(0);};
         protectionTab.Click+=delegate {SelectPage(1);};
         deviceTab.Click+=delegate {SelectPage(2);};
@@ -530,18 +538,19 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
         deviceReport.TextAlign=ContentAlignment.TopLeft;
         PlaceButton(deviceCheck,"开始自检",566,301,126,36);
         deviceCheck.Click+=async delegate {await CheckDeviceAsync();};
-        PlaceLabel(trayHint,TrayInstructions,28,494,664,24,9,TextMuted,false);
+        PlaceLabel(trayHint,TrayInstructions,28,650,664,24,9,TextMuted,false);
         Controls.AddRange(new Control[]{logo,brand,toolBuildVersion,riskBadgeLabel,headline,networkHealth,status,
-            launch,check,maintenance,login,report,versionsTab,protectionTab,deviceTab,trayHint});
+            launch,check,maintenance,login,report,usageTab,versionsTab,protectionTab,deviceTab,trayHint});
         pages=new Control[][]{
             new Control[]{installedVersions,runtimeVersions,updateStatus,checkUpdates,downloadStatus,downloadUpdates,installUpdates,entryVersion},
             new Control[]{riskSummaryLabel,riskCheckedLabel,gateToggle,thresholdInput,networkCaption,runtimeModeBox,quickFixButton,refreshScoreButton,networkEnvButton},
-            new Control[]{installationCaption,deviceReport,deviceCheck}
+            new Control[]{installationCaption,deviceReport,deviceCheck},
+            BuildUsagePage()
         };
         foreach(var page in pages)Controls.AddRange(page);
         int order=0;
         foreach(Control control in Controls)control.TabIndex=order++;
-        SelectPage(0);
+        SelectPage(3);
         ResumeLayout();
     }
 
@@ -584,7 +593,7 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
         SetForegroundWindow(Handle);
         healthTimer.Interval=2000;
         RefreshDashboard();
-        if(!IsDisposed)PollVersionsIfDue();
+        if(!IsDisposed){PollVersionsIfDue();RequestUsage();}
     }
     protected override void OnFormClosing(FormClosingEventArgs e) {
         if(tray!=null && !allowClose && e.CloseReason==CloseReason.UserClosing) {
@@ -599,6 +608,7 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
             if(restoreWait!=null){restoreWait.Unregister(null);restoreWait=null;}
             if(tray!=null){tray.Visible=false;tray.Dispose();tray=null;}
             if(trayMenu!=null){trayMenu.Dispose();trayMenu=null;}
+            DisposeUsage();
             healthTimer.Dispose();
             riskWatchTimer.Dispose();
             versionTimer.Dispose();
@@ -626,7 +636,7 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
     }
     bool TryFinishExit() {
         if(!awaitingExit || !Enabled)return false;
-        bool busy=actionBusy || updateDispatchBusy || savingGate || networkOperations>0 || networkDialogOpen || !deviceCheck.Enabled;
+        bool busy=editingUsage || actionBusy || updateDispatchBusy || savingGate || networkOperations>0 || networkDialogOpen || !deviceCheck.Enabled;
         try {
             var m=ReadMaintenance();
             if(m!=null && m.Status=="Running") {
@@ -820,6 +830,8 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
                 guardWarning=true;
                 lastSuccessMessage=IsClaudeOpen()?"Claude 已打开。":"点击“打开 Claude”启动客户端。";
             }
+            if(MaintenanceViewOnly || resume)SelectPage(0);
+            BeginUsage();
             if(MaintenanceViewOnly)status.Text="请完全退出 Claude 和本地 Code 后，点击“维护版本”。";
             RefreshDashboard();
             healthTimer.Start();
@@ -835,6 +847,7 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
 
     public void RenderVersionInfo(VersionResult info) {
         if(info==null || info.SchemaVersion!=1)throw new InvalidDataException("版本观察记录无效。");
+        ObserveUsageRuntime(info);
         installedDesktopVersion=info.InstalledDesktopVersion;
         installedCodeVersion=info.InstalledCodeVersion;approvedCodeVersion=info.ApprovedCodeVersion;
         installedMatchesApproved=info.InstalledMatchesApproved;
@@ -1718,8 +1731,8 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
     public class HealthResult { public int SchemaVersion {get;set;} public string Time {get;set;} public string Status {get;set;} public string Reason {get;set;} public string RunId {get;set;} public int HostPid {get;set;} public string HostStarted {get;set;} public int SupervisorPid {get;set;} public string SupervisorStarted {get;set;} public string LastSafetyCheck {get;set;} public string LastEgressCheck {get;set;} public EgressResult LastVerifiedEgress {get;set;} public int ConsecutiveFailures {get;set;} public string NextProbe {get;set;} }
     public class EgressResult {public int VerifiedProbeCount {get;set;}public string CloudflareIp {get;set;}public string IpifyIp {get;set;}}
     public class HostIdentity {public string RunId {get;set;} public int HostPid {get;set;} public string HostStarted {get;set;} public int SupervisorPid {get;set;} public string SupervisorStarted {get;set;}public string ShellPath {get;set;}public string ScriptPath {get;set;}}
-    public class DeploymentResult {public string UserSid {get;set;}public string[] CodePaths {get;set;}public ReliabilityResult Reliability {get;set;}public DesktopResult Desktop {get;set;}public CodeResult CodeGate {get;set;}public string ExpectedIp {get;set;}public string[] ExpectedIps {get;set;}}
-    public class DesktopResult {public string Path {get;set;}public string Version {get;set;}}
+    public class DeploymentResult {public string ConfigDir {get;set;}public string UserSid {get;set;}public string[] CodePaths {get;set;}public ReliabilityResult Reliability {get;set;}public DesktopResult Desktop {get;set;}public CodeResult CodeGate {get;set;}public string ExpectedIp {get;set;}public string[] ExpectedIps {get;set;}}
+    public class DesktopResult {public string Family {get;set;}public string Path {get;set;}public string Version {get;set;}}
     public class CodeResult {public string[] Roots {get;set;}public string Version {get;set;}}
     public class ReliabilityResult {public string ShellHash {get;set;}public string HostPath {get;set;}public string ShellPath {get;set;}public string SupervisorScript {get;set;}}
     public class MaintenanceResult {public int SchemaVersion {get;set;}public string ActionId {get;set;}public string StageId {get;set;}public string ResultFile {get;set;}public string Status {get;set;}public string Phase {get;set;}public string StartedAt {get;set;}public string CompletedAt {get;set;}public int CoordinatorPid {get;set;}public string CoordinatorStarted {get;set;}public string CoordinatorPath {get;set;}public int WorkerPid {get;set;}public string WorkerStarted {get;set;}public string WorkerPath {get;set;}public bool RecoveryRequired {get;set;}public bool SupervisorSuspended {get;set;}public bool BaselineChanged {get;set;}public string Reason {get;set;}public string FailureKind {get;set;}}
@@ -1727,7 +1740,7 @@ public sealed class ClaudeGuardWindow : GuardDpiForm {
     public class MigrationResult {public bool Success {get;set;}public string ActionId {get;set;}public string StageId {get;set;}public string DesktopVersion {get;set;}public string CodeVersion {get;set;}}
     public class RecoveryResult {public string NextRestart {get;set;}public string Reason {get;set;}}
     public class VersionResult {public int SchemaVersion {get;set;}public string InstalledDesktopVersion {get;set;}public string InstalledCodeVersion {get;set;}public string ApprovedCodeVersion {get;set;}public bool InstalledMatchesApproved {get;set;}public RuntimeVersion[] Runtime {get;set;}public CatalogResult Catalog {get;set;}public string UpdateDecision {get;set;}public string ToolVersion {get;set;}}
-    public class RuntimeVersion {public string Version {get;set;}public string Identity {get;set;}}
+    public class RuntimeVersion {public int Pid {get;set;}public string StartedAt {get;set;}public string Version {get;set;}public string Identity {get;set;}}
     public class CatalogResult {public string Status {get;set;}public string CheckedAt {get;set;}public PublishedVersion LastSuccess {get;set;}}
     public class PublishedVersion {public string CheckedAt {get;set;}public string LatestDesktopVersion {get;set;}}
     public class DesktopUpdateResult {public int SchemaVersion {get;set;}public string Id {get;set;}public string Status {get;set;}public string TargetVersion {get;set;}public string PackageFile {get;set;}public long PackageBytes {get;set;}public string MaintenanceId {get;set;}public string CompletedAt {get;set;}public string Message {get;set;}public string FailureKind {get;set;}public string Signature {get;set;}public string PackageHash {get;set;}public int WorkerPid {get;set;}public string WorkerStarted {get;set;}public string WorkerPath {get;set;}}

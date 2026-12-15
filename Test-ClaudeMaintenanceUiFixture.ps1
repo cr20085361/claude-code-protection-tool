@@ -53,7 +53,7 @@ $runner=Join-Path $root 'Runner.cs';[IO.File]::WriteAllText($runner,$source,[Tex
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $dll=Join-Path $root 'runtime\GuardUI.dll';$exe=Join-Path $root 'runtime\UiFixtureRunner.exe'
 try {
-& $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
+& $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (& (Join-Path $PSScriptRoot 'Get-ClaudeLauncherCompilerArgs.ps1'))
 if($LASTEXITCODE){throw 'Native fixture UI compile failed.'}
 & $csc /nologo /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/reference:'+$dll) ('/out:'+$exe) $runner
 if($LASTEXITCODE){throw 'Native fixture runner compile failed.'}

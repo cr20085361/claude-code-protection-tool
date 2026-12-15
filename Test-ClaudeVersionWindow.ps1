@@ -43,7 +43,7 @@ public static class VersionWindowRunner {
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $dll=Join-Path $scratch 'GuardUI.dll';$exe=Join-Path $scratch 'Runner.exe';$result=Join-Path $PSScriptRoot 'evidence\version-window-regression.json'
 try {
-    & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
+    & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (& (Join-Path $PSScriptRoot 'Get-ClaudeLauncherCompilerArgs.ps1'))
     if($LASTEXITCODE){throw 'UI library compilation failed.'}
     & $csc /nologo /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/reference:'+$dll) ('/out:'+$exe) $runner
     if($LASTEXITCODE){throw 'Window runner compilation failed.'}

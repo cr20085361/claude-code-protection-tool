@@ -16,6 +16,9 @@ try{
     $p=@(Get-Process -Name ClaudeProGuard -ErrorAction Stop)
     if($p.Count -ne 1 -or $p[0].Path -ne (Join-Path $PSScriptRoot 'runtime\ClaudeProGuard.exe')){throw 'Expected installed launcher.'}
     $p=$p[0];$p.Refresh();$w=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+    $tab=$w.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'版本与更新'))
+    if(!$tab){throw 'Expected versions tab.'}
+    $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $deadline=[datetime]::UtcNow.AddSeconds(45)
     do{$labels=Read-Labels $w;if(@($labels|Where-Object {$_ -match '^Desktop .*配套 Code.*已核准 Code'}).Count){break};Start-Sleep -Milliseconds 250}while([datetime]::UtcNow -lt $deadline)
     if(-not @($labels|Where-Object {$_ -match '^Desktop .*配套 Code.*已核准 Code'}).Count){throw 'Installed version labels missing.'}

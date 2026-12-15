@@ -61,7 +61,7 @@ if(!$ShortcutOnly){
     $ui=Join-Path $stage 'ClaudeProGuard.exe'
     $supervisor=Join-Path $stage 'ClaudeSupervisorHost.exe'
     try{
-        & $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/win32icon:'+$iconPath) ('/out:'+$ui) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
+        & $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/win32icon:'+$iconPath) ('/out:'+$ui) (& (Join-Path $PSScriptRoot 'Get-ClaudeLauncherCompilerArgs.ps1'))
         if($LASTEXITCODE -ne 0){throw 'GUI launcher compilation failed.'}
         $null=Confirm-GuardLauncherFile $ui
         if(!$LauncherOnly){

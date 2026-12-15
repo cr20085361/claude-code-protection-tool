@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.13.2",
-  "completed_iterations": 46,
+  "current_version": "v1.15.0",
+  "completed_iterations": 49,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1340,6 +1340,54 @@
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "88cd0082a56636878336ff9dbbe50395ab766b9a7af2b83e970146aa048673e3",
         "file_count": 95
+      }
+    },
+    {
+      "id": "85ef2a7f-505e-4e93-a92d-16ed5e0204a4",
+      "from_version": "v1.13.2",
+      "to_version": "v1.14.0",
+      "level": "minor",
+      "summary": "将用量与会话设为默认首页，显示双时区重置与趋势、会话模型和活动。新增本机用量控件同步、截图核对、赠送重置卡管理与分阶段到期提醒。",
+      "verification": "用量、时区、卡片和通知状态回归 38 项，窗口与托盘 103 项、版本窗口 13 项、状态一致性 149 项、100% 到 300% 缩放与双屏往返验证通过。实机读取 5 小时用量和会话，截图日期进行了独立核对。未在真实账号上使用重置卡。初始本机版和本次开发环境的独立进程冷启动 TCP 耗时检查均曾超时，未改变测试门槛。",
+      "recorded_at": "2026-12-15T20:35:53+08:00",
+      "completed_at": "2026-12-15T20:35:53+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "ab0389939dfb29b7de042d4259cfdf255f2d3a9263b887050bf1eafd2d0510b1",
+        "file_count": 100
+      }
+    },
+    {
+      "id": "e467bc49-25f3-4055-b0ba-2fd89a85d323",
+      "from_version": "v1.14.0",
+      "to_version": "v1.14.1",
+      "level": "patch",
+      "summary": "改善用量首页的信息层次，突出 5 小时剩余额度和双时区重置时间。周额度并排展示，重置卡对齐到期时间，详情页分组显示用量、趋势和会话信息。",
+      "verification": "用量与会话 49 项、版本窗口 13 项、桌面更新与托盘 103 项、状态一致性 149 项、维护界面 10 项和迭代夹具 27 项通过。验证 100% 至 300% 八档缩放、同一采样时间去重、未知与零余额区分、多卡与到期状态，并在 200% 缩放下检查本机历史数据和趋势图。",
+      "recorded_at": "2026-12-15T21:55:30+08:00",
+      "completed_at": "2026-12-15T21:55:30+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "27899bfb4e67a81604c5d8794ed73ac4e21d1ae835a384487192f7f791b68941",
+        "file_count": 100
+      }
+    },
+    {
+      "id": "c8287ace-2cd5-4a0f-a014-8e6d48a8be6d",
+      "from_version": "v1.14.1",
+      "to_version": "v1.15.0",
+      "level": "minor",
+      "summary": "Claude Desktop 在前台空闲时自动核对三项套餐额度、双时区重置时间、赠送重置卡与付费状态。按数据完整度提示，输入期间暂缓，保留用户已打开的面板。",
+      "verification": "用量与会话 69 项、版本窗口 13 项、桌面更新与托盘 103 项、状态一致性 149 项、维护界面 10 项及迭代夹具 27 项通过。Desktop 19.9903.1.0 实机隔离缓存验证从最小化恢复后无需点击即可自动读取额度、重置时间、卡片与余额，输入焦点保持，未关闭既有弹窗。",
+      "recorded_at": "2026-12-15T22:42:08+08:00",
+      "completed_at": "2026-12-15T22:42:08+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "659b070b93c02d669a6374a13b70e16c9b734208fb5afdc0322eb7b95675876c",
+        "file_count": 101
       }
     }
   ],

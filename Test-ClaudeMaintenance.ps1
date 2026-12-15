@@ -306,7 +306,7 @@ public class MaintenanceRunner {
 $source=Join-Path $fixture 'MaintenanceRunner.cs';[IO.File]::WriteAllText($source,$runner,[Text.UTF8Encoding]::new($false))
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $dll=Join-Path $fixture 'GuardUI.dll';$exe=Join-Path $fixture 'MaintenanceRunner.exe'
-& $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (Join-Path $project 'ClaudeGuardLauncher.cs')
+& $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$dll) (& (Join-Path $project 'Get-ClaudeLauncherCompilerArgs.ps1'))
 if($LASTEXITCODE){throw 'Maintenance UI compile failed.'}
 & $csc /nologo /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll ('/reference:'+$dll) ('/out:'+$exe) $source
 if($LASTEXITCODE){throw 'Maintenance view runner compile failed.'}

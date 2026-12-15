@@ -75,7 +75,7 @@ public class ContractRunner {public static int Main(string[] args){var cases=new
         $uiDll=Join-Path $fixture ($assemblyName+'.exe')
         Copy-Item -LiteralPath $LauncherAssembly -Destination $uiDll
     }else{
-        & $compiler /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$uiDll) (Join-Path $PSScriptRoot 'ClaudeGuardLauncher.cs')
+        & $compiler /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ('/out:'+$uiDll) (& (Join-Path $PSScriptRoot 'Get-ClaudeLauncherCompilerArgs.ps1'))
         if($LASTEXITCODE -ne 0){throw 'UI contract assembly compile failed.'}
     }
     $runner=Join-Path $fixture 'ContractRunner.exe'
