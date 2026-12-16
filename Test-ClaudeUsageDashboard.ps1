@@ -23,8 +23,9 @@ public static class UsageFixture {
         var schedule=new UsageSchedule();
         var b=new UsageBook();
         s.HistoryReport.Windows[1].Used=76;
-        schedule.Observe(s,b);
-        Require(schedule.QuotaDue(now) && schedule.SettingsDue(now),"first-observed-desktop-needs-no-button");
+        schedule.Observe(s);
+        Require(!schedule.Pending(now) && !schedule.Take(s,now,true),"first-observation-cannot-open-panels");
+        Require(b.AutoCollect,"silent-collection-default");
         Require(UsageReader.MeterValue("已使用 11%",0,100,11)==11 && UsageReader.MeterValue("",0,100,76)==76 &&
             UsageReader.MeterValue("100% used",0,100,100)==100,"localized-and-range-only-meters");
         Require(UsageReader.MeterValue("已使用 US$105.18 / US$500",0,100,21.04)==null &&
@@ -63,25 +64,36 @@ public static class UsageFixture {
         b.Cards[0].State="已使用";b.Apply(report,now);
         Require(b.Cards.Count==1 && b.Cards[0].State=="已使用","native-sync-keeps-used-card");
         schedule.Record(report,now);
-        Require(schedule.Status(b,now).Contains("3/3") && !schedule.QuotaDue(now+59) && !schedule.SettingsDue(now+600) &&
-            schedule.QuotaDue(now+600) && schedule.SettingsDue(now+3600),"full-read-has-separate-quotas-and-settings-throttles");
+        Require(schedule.Status(b,now).Contains("3/3") && !schedule.Pending(now+600) &&
+            !schedule.Pending(now+3600),"full-read-never-schedules-active-ui");
         schedule.Record(new UsageReport(),now+15);
         Require(schedule.LastFull==now && !schedule.Status(b,now+1300).Contains("3/3"),"background-poll-does-not-refresh-complete-timestamp");
         s.HistoryReport.Windows[1].Used=78;s.At=now+22;
-        schedule.Observe(s,b);
-        Require(!schedule.QuotaDue(now+40) && schedule.QuotaDue(now+60),"updated-history-expedites-idle-refresh");
-        schedule.Request();
-        Require(schedule.QuotaDue(now+23) && schedule.SettingsDue(now+23),"manual-request-queues-next-quiet-window");
-        schedule.Record(new UsageReport{OpenedQuota=true,OpenedSettings=true},now+23);
-        Require(!schedule.QuotaDue(now+24) && schedule.QuotaDue(now+143) && !schedule.SettingsDue(now+143),"partial-read-backs-off");
-        b.Windows[0].Until=now+5;s.At=now+75;schedule.Observe(s,b);
-        Require(!schedule.QuotaDue(s.At),"expired-sample-does-not-bypass-retry-cooldown");
-        s.ProcessStart=20;s.At=now+24;schedule.Observe(s,b);
-        Require(schedule.LastFull==0 && schedule.SettingsDue(s.At),"desktop-relaunch-resets-schedule");
-        schedule.Record(report,now);s.Scope="B";schedule.Observe(s,b);
-        Require(schedule.LastFull==0 && schedule.SettingsDue(s.At),"account-change-resets-schedule");
-        Require(!UsageReader.Ready(s) && UsageReader.ReadPanel(s,"unused",true,true,()=>false).Windows.All(w=>w.Used==null),
-            "no-window-does-not-act");
+        schedule.Observe(s);
+        Require(!schedule.Take(s,now+60,true),"changed-history-stays-passive");
+        schedule.Request(s,now);
+        Require(!schedule.Pending(now) && !UsageReader.Ready(s) &&
+            UsageReader.ReadPanel(s,"unused",true,()=>false).Windows.All(w=>w.Used==null),"no-window-does-not-queue");
+        s.DesktopPid=100;s.Handle=new IntPtr(1234);
+        schedule.Request(s,now);
+        Require(!schedule.Take(s,now+2,false) && schedule.Pending(now+3),"input-defers-manual-read");
+        Require(schedule.Take(s,now+3,true) && !schedule.Take(s,now+5,true),"manual-grant-consumed-once");
+        schedule.Record(new UsageReport{OpenedQuota=true,OpenedSettings=true},now+3);
+        Require(!schedule.Take(s,now+124,true) && !schedule.Take(s,now+305,true),"partial-read-no-reopen");
+        b.Windows[0].Until=now+5;s.At=now+75;schedule.Observe(s);
+        Require(!schedule.Take(s,s.At,true),"expired-quota-cannot-open-panel");
+        schedule.Request(s,now);
+        Require(!schedule.Take(s,now+60,true),"manual-request-expires");
+        schedule.Request(s,now);schedule.Cancel();
+        Require(!schedule.Take(s,now+3,true),"manual-request-cancellable");
+        schedule.Request(s,now);s.ProcessStart=20;
+        Require(!schedule.Take(s,now+2,true) && schedule.LastFull==0,"desktop-relaunch-drops-request");
+        schedule.Record(report,now);schedule.Request(s,now);s.Scope="B";
+        Require(!schedule.Take(s,now+2,true) && schedule.LastFull==0,"account-change-drops-request");
+        schedule.Request(s,now);s.Handle=new IntPtr(2345);
+        Require(!schedule.Take(s,now+1,true),"window-change-drops-request");
+        schedule.Request(s,now);s.DesktopPid++;
+        Require(!schedule.Take(s,now+1,true),"pid-change-drops-request");
     }
     static void Logic(string dir) {
         Automatic();
@@ -137,6 +149,13 @@ public static class UsageFixture {
         var file=Path.Combine(dir,"cache.json");
         UsageBook.Save(file,new JavaScriptSerializer().Serialize(book));
         var restored=UsageBook.Load(file);
+        var prefs=Path.Combine(dir,"prefs.json");
+        UsageBook.Save(prefs,"{}");
+        Require(UsageBook.Load(prefs).AutoCollect,"legacy-cache-remains-passive");
+        restored.AutoCollect=false;
+        UsageBook.Save(prefs,new JavaScriptSerializer().Serialize(restored));
+        var manualBook=UsageBook.Load(prefs);
+        Require(!manualBook.AutoCollect && manualBook.Notify==restored.Notify && manualBook.Windows[0].Seen==restored.Windows[0].Seen,"manual-only-persists-separately-from-reminders");
         Require(restored.Cards[0].Due(expiry-100)==0 && restored.Cards[1].State=="已使用","restart-no-duplicate");
         book.Apply(new UsageReport{CardPage=true,CardPageComplete=true},now+1);
         Require(c1.State=="待核实" && c1.Due(now)==0,"missing-is-not-used");
@@ -175,6 +194,13 @@ public static class UsageFixture {
             var render=w.GetType().GetMethod("RenderUsage",BindingFlags.Instance|BindingFlags.NonPublic);
             render.Invoke(w,null);Application.DoEvents();
             Require(Field<Button>(w,"syncUsage").Visible && !Field<Button>(w,"checkUpdates").Visible,"usage-home-default");
+            Require(Field<Button>(w,"usageOptions").Text=="同步与提醒","sync-setting-discoverable");
+            var sched=Field<UsageSchedule>(w,"usageSchedule");
+            sched.Request(new UsageReader.Snapshot{Scope="A",ProcessStart=42,DesktopPid=10,Handle=new IntPtr(3)},UsageTime.Now);
+            render.Invoke(w,null);
+            Require(Field<Button>(w,"syncUsage").Text=="取消同步","manual-request-exposes-cancel");
+            Field<Button>(w,"syncUsage").PerformClick();Application.DoEvents();
+            Require(!sched.Pending(UsageTime.Now) && Field<Button>(w,"syncUsage").Text=="同步信息","cancel-clears-grant-immediately");
             var rows=Field<Control[]>(w,"strips");
             Require(rows.All(row=>row.AccessibleName.Contains("北京") && row.AccessibleName.Contains("美西")),"dual-zone-accessibility");
             Require(Field<Control>(w,"gift").AccessibleName.Contains("待核实"),"pending-card-visible");

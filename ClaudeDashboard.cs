@@ -29,7 +29,7 @@ public sealed partial class ClaudeGuardWindow {
     Task<UsageReport> pendingPanel;
     readonly UsageSchedule usageSchedule=new UsageSchedule();
     volatile bool usageDisposed;
-    long nextAutoCheck;
+    long nextManualCheck;
     static readonly Color Amber=Color.FromArgb(157,87,10),Critical=Color.FromArgb(173,51,34);
     static Color Level(int? used){return used>=90?Critical:used>=70?Amber:BrandTeal;}
     Button[] PageTabs(){return new[]{versionsTab,protectionTab,deviceTab,usageTab};}
@@ -218,7 +218,7 @@ public sealed partial class ClaudeGuardWindow {
             title=first==null || multiple?"赠送重置卡":first.Kind+"卡";
             summary=String.Join("  ·  ",new[]{confirmed>0?confirmed+" 张可用":null,pending>0?pending+" 张待核实":null}.Where(x=>x!=null));
             if(first==null)summary=b.CardPageAt>0?"暂无可用记录":"尚未核实";
-            advice=first==null?"Claude 空闲时自动核对重置卡。":b.Suggest(first,now);
+            advice=first==null?"点击「同步信息」核对重置卡。":b.Suggest(first,now);
             var label=title+"  "+summary+(multiple && expiry>now?"  最近到期的卡片":"")+(expiry>0?"   "+Both(expiry)+" 到期":"")+"  "+advice;
             if(AccessibleName!=label)AccessibleName=label;
             Invalidate();
@@ -276,17 +276,19 @@ public sealed partial class ClaudeGuardWindow {
         PlaceButton(usageDetail,"用量详情",146,604,108,34);
         PlaceButton(importUsage,"导入截图",339,604,104,34);
         PlaceButton(manageCards,"重置卡管理",451,604,123,34);
-        PlaceButton(usageOptions,"提醒设置",582,604,110,34);
+        PlaceButton(usageOptions,"同步与提醒",582,604,110,34);
         foreach(Button button in new[]{importUsage,manageCards,usageOptions}){
             button.BackColor=CardBg;button.ForeColor=TextSecondary;
             button.FlatAppearance.MouseOverBackColor=Wash;
         }
-        syncUsage.Click+=delegate{usageSchedule.Request();RequestUsage();};
+        syncUsage.Click+=delegate{
+            if(usageSchedule.Pending(UsageTime.Now)){usageSchedule.Cancel();RenderUsage();return;}
+            RequestUsage(true);
+        };
         usageDetail.Click+=delegate{UsageDetails();};
         importUsage.Click+=async delegate{await ImportScreenshot();};
         manageCards.Click+=delegate{ManageUsageCards();};
         usageOptions.Click+=delegate{ReminderOptions();};
-        hints.SetToolTip(syncUsage,"立即读取本机记录，Claude 窗口空闲时自动补读额度和重置卡。");
         hints.SetToolTip(importUsage,"选择截图或从剪贴板粘贴，在本机识别后核对。");
         hints.SetToolTip(usageDetail,"查看用量来源、历史趋势、会话和付费用量。");
         PlaceLabel(otherPageUsage,"",28,502,664,119,9.5f,Ink,false);
@@ -307,18 +309,20 @@ public sealed partial class ClaudeGuardWindow {
     }
     string ConnectionLine(){
         if(cacheError!=null)return "缓存异常 · 查看用量详情";
+        if(usageSchedule.Pending(UsageTime.Now))return "请切回 Claude · 等待空闲";
+        if(!book.AutoCollect && readError==null)return "手动同步 · 保留上次数据";
         if(readError!=null){
             if(snapshot!=null && snapshot.Handle==IntPtr.Zero && readError.StartsWith("未找到 Claude"))
                 return book.Windows.Any(w=>w.Seen>0)?"Claude 未打开 · 历史数据":"打开 Claude 后同步";
             if(lastRead==0 && (usageBusy || readError=="正在读取本机用量"))return "正在同步…";
             return "同步未完成 · 查看用量详情";
         }
-        if(snapshot==null || lastRead==0)return "等待自动同步";
+        if(snapshot==null || lastRead==0)return "等待同步";
         return usageSchedule.Status(book,UsageTime.Now);
     }
     string SyncHint(){
         if(usageSchedule.LastFull==0 || usageSchedule.LastFull<UsageTime.Now-1200)
-            return "Claude 在前台空闲时会自动补读三项额度和重置时间。";
+            return book.AutoCollect?"静默读取本机记录和已显示的用量。点击「同步信息」可打开额度面板核对。":"静默同步已关闭。点击「同步信息」可更新额度。";
         return "三项额度上次完整读取于 "+BeijingTime(usageSchedule.LastFull)+"。重置卡和付费信息单独核对。";
     }
     void RenderUsage(){
@@ -343,7 +347,7 @@ public sealed partial class ClaudeGuardWindow {
             strips[i].CenterWeek=center;
             strips[i].ShowData(i,w,now);
             string hint=strips[i].AccessibleName;
-            if(w.Until==0)hint+="\n等待 Claude 自动补读重置时间。";
+            if(w.Until==0)hint+="\n点击「同步信息」读取重置时间。";
             SetUsageHint(strips[i],hint);
         }
         gift.ShowData(book,now);
@@ -360,7 +364,10 @@ public sealed partial class ClaudeGuardWindow {
         bool allowed=cacheFile!=null && !cacheDamaged && !editingUsage;
         manageCards.Enabled=usageOptions.Enabled=importUsage.Enabled=allowed;
         syncUsage.Enabled=!usageBusy && !editingUsage;
-        syncUsage.Text=usageBusy?"同步中…":"同步信息";
+        bool waiting=usageSchedule.Pending(now);
+        syncUsage.Text=usageBusy?"同步中…":waiting?"取消同步":"同步信息";
+        SetUsageHint(syncUsage,waiting?"请在 60 秒内切回 Claude，停止输入约 3 秒。再次点击可取消。":
+            "先读取本机记录。请在 60 秒内切回 Claude，空闲时将打开一次用量面板核对额度和重置卡。");
     }
 
     // Scope passive UI events to the approved Desktop process.
@@ -393,9 +400,11 @@ public sealed partial class ClaudeGuardWindow {
         if(PreviewOnly)return;
         usageTimer.Tick+=delegate{
             long now=UsageTime.Now;
-            bool autoDue=now>=nextAutoCheck && usageSchedule.QuotaDue(now) && UsageReader.Ready(snapshot);
-            if(!editingUsage && !usageBusy && (now>=nextRead || refreshRequested || autoDue ||
-               (passiveAfter!=0 && now>=passiveAfter && now-lastRead>=5)))RequestUsage();
+            bool pending=usageSchedule.Pending(now);
+            bool manualDue=pending && now>=nextManualCheck && UsageReader.Ready(snapshot);
+            bool passive=book.AutoCollect && (now>=nextRead || refreshRequested ||
+                (passiveAfter!=0 && now>=passiveAfter && now-lastRead>=5));
+            if(!editingUsage && !usageBusy && (manualDue || passive))RequestUsage();
             if(Visible && WindowState!=FormWindowState.Minimized)RenderUsage();
             if(!editingUsage && !usageBusy && now>=nextReminder){nextReminder=now+5;CheckReminders(now);}
         };
@@ -452,9 +461,11 @@ public sealed partial class ClaudeGuardWindow {
             cacheDamaged=true;cacheError="用量缓存损坏或不可读，已保留原文件。仍可查看本次采样。";
         }
     }
-    async void RequestUsage(){
+    async void RequestUsage(bool manual=false){
         if(PreviewOnly || IsDisposed || Disposing || !usageTimer.Enabled || awaitingExit)return;
         if(usageBusy || editingUsage){refreshRequested=true;return;}
+        if(!manual && !book.AutoCollect && !usageSchedule.Pending(UsageTime.Now))return;
+        long clickedAt=UsageTime.Now;
         refreshRequested=false;usageBusy=true;passiveAfter=0;
         syncUsage.Enabled=false;syncUsage.Text="同步中…";
         var runtime=approvedRuntime;
@@ -463,25 +474,34 @@ public sealed partial class ClaudeGuardWindow {
             if(IsDisposed || Disposing || editingUsage)return;
             snapshot=local;
             UseScope(local.Scope);
+            usageSchedule.Observe(local);
+            if(manual && !cacheDamaged)usageSchedule.Request(local,clickedAt);
+            bool pending=usageSchedule.Pending(UsageTime.Now);
+            Listen(book.AutoCollect?local.DesktopPid:0);
+            if(!book.AutoCollect && !manual && !pending){
+                local.Samples=new UsageReader.Sample[0];
+                local.SessionText="已关闭静默同步";
+                readError=null;
+                return;
+            }
             book.Apply(local.HistoryReport,local.At);
-            usageSchedule.Observe(local,book);
-            Listen(local.DesktopPid);
             readError=local.Handle==IntPtr.Zero?"未找到 Claude 窗口，显示上次记录。打开 Claude 后可同步。":null;
             if(local.Handle!=IntPtr.Zero){
                 if(pendingPanel==null || pendingPanel.IsCompleted){
                     if(pendingPanel!=null && pendingPanel.IsFaulted)pendingPanel.Exception.Handle(e=>true);
-                    bool auto=usageSchedule.QuotaDue(local.At) && !cacheDamaged;
-                    bool settings=usageSchedule.SettingsDue(local.At);
+                    long requestEnd=usageSchedule.ExpiresAt;
+                    bool open=pending && !cacheDamaged && usageSchedule.Take(local,UsageTime.Now,UsageReader.Ready(local));
                     var deadline=DateTime.UtcNow.AddSeconds(5);
-                    pendingPanel=Task.Run(()=>UsageReader.ReadPanel(local,root,auto,settings,
-                        ()=>usageDisposed || editingUsage || awaitingExit || DateTime.UtcNow>=deadline));
+                    pendingPanel=Task.Run(()=>UsageReader.ReadPanel(local,root,open,
+                        ()=>usageDisposed || editingUsage || awaitingExit || (open && UsageTime.Now>=requestEnd) || DateTime.UtcNow>=deadline));
                     if(await Task.WhenAny(pendingPanel,Task.Delay(6500))==pendingPanel){
                         var report=await pendingPanel;
                         if(IsDisposed || Disposing || editingUsage || snapshot!=local)return;
                         book.Apply(report,local.At);
                         usageSchedule.Record(report,local.At);
-                        if(report.OpenedQuota && !report.Complete(local.At))
-                            readError="只读到部分额度，其他项目保留最近记录，稍后自动重试。";
+                        if(report.Complete(local.At) && report.VerifiedSettings)usageSchedule.Cancel();
+                        if(open && !report.Complete(local.At))
+                            readError="未取得全部额度，已保留最近记录。需要时请再次点击「同步信息」。";
                     }else readError="读取用量控件超时，已保留上次记录。";
                 }else readError="上次窗口读取仍未完成，已更新本地采样。";
             }
@@ -489,11 +509,12 @@ public sealed partial class ClaudeGuardWindow {
             SaveBook();
         }catch{
             if(IsDisposed || Disposing)return;
-            readError="未能读取最新用量，显示上次可信记录。稍后自动重试。";
+            usageSchedule.Cancel();
+            readError="未能读取最新用量，已保留上次记录。需要时请再次点击「同步信息」。";
         }finally{
             usageBusy=false;
             if(!IsDisposed && !Disposing){
-                nextAutoCheck=UsageTime.Now+4;
+                nextManualCheck=UsageTime.Now+1;
                 nextRead=UsageTime.Now+(snapshot==null || snapshot.Handle==IntPtr.Zero?6:
                     Visible && WindowState!=FormWindowState.Minimized?15:60);
                 RenderUsage();
@@ -537,7 +558,7 @@ public sealed partial class ClaudeGuardWindow {
     }
     bool BeginEdit(){
         if(editingUsage || cacheFile==null || cacheDamaged || PreviewOnly)return false;
-        editingUsage=true;
+        usageSchedule.Cancel();editingUsage=true;
         return true;
     }
     bool CommitBook(IWin32Window parent){
@@ -548,14 +569,21 @@ public sealed partial class ClaudeGuardWindow {
     void ReminderOptions(){
         if(!BeginEdit())return;
         try{
-            using(var dlg=UsageDialog("重置卡提醒",492,218)){
-                var option=new CheckBox{Text="开启托盘到期提醒",Checked=book.Notify,AutoSize=true,Location=new Point(22,22)};
-                dlg.Controls.Add(option);
-                Note(dlg,"已确认可用的卡在剩余 24 小时、3 小时、30 分钟时各通知一次。休眠恢复只提示最紧迫的一档。关闭到托盘仍可提醒，退出入口后停止。",22,53,448,76);
-                Note(dlg,"首页始终显示临期状态。系统的免打扰设置可能隐藏通知。",22,128,448,26);
-                Option(dlg,"取消",242,166,104).DialogResult=DialogResult.Cancel;
-                Option(dlg,"保存",356,166,112,true).DialogResult=DialogResult.OK;
-                if(dlg.ShowDialog(this)==DialogResult.OK){book.Notify=option.Checked;CommitBook(this);}
+            using(var dlg=UsageDialog("用量同步与提醒",500,320)){
+                var collect=new CheckBox{Text="静默同步用量",Checked=book.AutoCollect,AutoSize=true,Location=new Point(22,20)};
+                var option=new CheckBox{Text="开启托盘到期提醒",Checked=book.Notify,AutoSize=true,Location=new Point(22,151)};
+                dlg.Controls.AddRange(new Control[]{collect,option});
+                Note(dlg,"仅读取本机记录和已显示的额度，不弹窗。关闭后保留本组织上次采样，改为手动同步。",22,50,456,48);
+                Note(dlg,"点击「同步信息」后，在 60 秒内切回 Claude，空闲时可打开一次用量面板核对。",22,99,456,48);
+                Note(dlg,"已确认可用的重置卡在剩余 24 小时、3 小时、30 分钟时各提醒一次。关闭到托盘仍可提醒，退出入口后停止。",22,181,456,72);
+                Option(dlg,"取消",250,265,104).DialogResult=DialogResult.Cancel;
+                Option(dlg,"保存",364,265,112,true).DialogResult=DialogResult.OK;
+                if(dlg.ShowDialog(this)==DialogResult.OK){
+                    book.Notify=option.Checked;book.AutoCollect=collect.Checked;
+                    if(!book.AutoCollect){Listen(0);passiveAfter=0;refreshRequested=false;readError=null;}
+                    else nextRead=0;
+                    CommitBook(this);
+                }
             }
         }finally{EndEdit();}
     }
@@ -626,7 +654,7 @@ public sealed partial class ClaudeGuardWindow {
                 Func<ResetCard> selected=()=>list.SelectedItems.Count==0?null:list.SelectedItems[0].Tag as ResetCard;
                 Action update=delegate{
                     var c=selected();edit.Enabled=del.Enabled=c!=null;use.Enabled=c!=null && c.Active(UsageTime.Now);
-                    advice.Text=c==null?"还没有记录。Claude 空闲时自动核对重置卡。":
+                    advice.Text=c==null?"还没有记录。点击「同步信息」核对重置卡。":
                         book.Suggest(c,UsageTime.Now)+"\n上次核实或记录（北京） "+UsageTime.Stamp(c.Seen)+
                         (c.Until>UsageTime.Now?"    剩余 "+UsageTime.Remaining(c.Until-UsageTime.Now):"");
                 };
@@ -766,7 +794,7 @@ public sealed partial class ClaudeGuardWindow {
                 DetailLabel(dlg,EntryStamp(book.Balance,book.BalanceAt),216,549,196,25,9.5f,TextPrimary);
                 DetailLabel(dlg,"付费开关",428,528,232,20,8.75f,TextMuted);
                 DetailLabel(dlg,EntryStamp(book.CreditSwitch,book.SwitchAt),428,549,232,25,9.5f,TextPrimary);
-                DetailLabel(dlg,book.CardPageAt>0?"最近读取重置卡页面  "+UsageTime.Stamp(book.CardPageAt):"等待自动核对重置卡及付费用量。",
+                DetailLabel(dlg,book.CardPageAt>0?"最近读取重置卡页面  "+UsageTime.Stamp(book.CardPageAt):"点击「同步信息」核对重置卡和付费用量。",
                     24,583,636,26,9f,TextMuted);
                 var manual=Option(dlg,"手动补录额度",24,620,144);
                 manual.Enabled=cacheFile!=null && !cacheDamaged;

@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.15.0",
-  "completed_iterations": 49,
+  "current_version": "v1.16.0",
+  "completed_iterations": 50,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1387,6 +1387,22 @@
         "algorithm": "sha256",
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "659b070b93c02d669a6374a13b70e16c9b734208fb5afdc0322eb7b95675876c",
+        "file_count": 101
+      }
+    },
+    {
+      "id": "5a438b36-9a56-4db4-a2fd-8869cbd3b208",
+      "from_version": "v1.15.0",
+      "to_version": "v1.16.0",
+      "level": "minor",
+      "summary": "默认静默采集用量，按组织设置开关及一次性手动核对。增加新版标签提示，修复同进程回环、网页热重载和本机回调误判。",
+      "verification": "隔离用量 80 项、本机预览 71 项、守护决策 49 项、版本窗口 26 项通过。实机回环网页、API、WebSocket、Python 事件循环和双栈 HTTP 回调测试使用模拟客户端身份，现场连接回放通过。候选入口图标与多档 DPI 检查通过。",
+      "recorded_at": "2026-12-16T09:33:23+08:00",
+      "completed_at": "2026-12-16T09:33:23+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "7bfb6153300d674d780dd6174c1105fcdd77e7457ce5901e10e270f8d6741f62",
         "file_count": 101
       }
     }

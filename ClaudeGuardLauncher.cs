@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.15.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.15.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.16.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.16.0.0")]
 
 // The launcher is a single .NET Framework EXE. Opt in before the first HWND,
 // without relying on a machine setting or an adjacent .exe.config file.
@@ -199,7 +199,7 @@ public class GuardDpiForm : Form {
 }
 
 public sealed partial class ClaudeGuardWindow : GuardDpiForm {
-    public const string BuildVersion="v1.15.0";
+    public const string BuildVersion="v1.16.0";
     static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
@@ -252,6 +252,8 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     bool riskWatchBusy;
     bool updateDispatchBusy;
     bool officialDownloadReady;
+    string catalogUpdate;
+    DateTimeOffset catalogCheckedAt;
     string installedDesktopVersion;
     string installedCodeVersion;
     string approvedCodeVersion;
@@ -298,9 +300,16 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         return path;
     }
     sealed class ActionButton : Button {
+        bool hasUpdate;
+        public bool HasUpdate {
+            get{return hasUpdate;}
+            set{if(value==hasUpdate)return;hasUpdate=value;ReserveBadge();Invalidate();}
+        }
+        void ReserveBadge(){Padding=new Padding(0,0,hasUpdate?Height*5/9:0,0);}
         public ActionButton() {
             SizeChanged+=delegate {
                 if(Width<3 || Height<3)return;
+                if(hasUpdate)ReserveBadge();
                 using(var outline=CreateRoundRectPath(new Rectangle(0,0,Width,Height),Math.Max(4,Height/5))) {
                     var previous=Region;
                     Region=new Region(outline);
@@ -311,6 +320,21 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         protected override void OnPaint(PaintEventArgs e) {
             if(Enabled || SystemInformation.HighContrast || BackColor!=BrandTeal) {
                 base.OnPaint(e);
+                if(hasUpdate){
+                    int size=Math.Max(14,Height/2);
+                    var rect=new Rectangle(Width-size-Height/8,(Height-size)/2,size,size);
+                    bool contrast=SystemInformation.HighContrast;
+                    var g=e.Graphics;
+                    var old=g.SmoothingMode;
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using(var shape=CreateRoundRectPath(rect,Math.Max(3,size/3)))
+                    using(var fill=new SolidBrush(contrast?SystemColors.Highlight:Color.FromArgb(255,225,161)))
+                        g.FillPath(fill,shape);
+                    g.SmoothingMode=old;
+                    using(var f=new Font(Font.FontFamily,size*.63f,FontStyle.Bold,GraphicsUnit.Pixel))
+                        TextRenderer.DrawText(g,"新",f,rect,contrast?SystemColors.HighlightText:Color.FromArgb(99,56,0),
+                            TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine);
+                }
                 return;
             }
             // The standard disabled button puts dark gray text on dark teal.
@@ -349,7 +373,7 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     }
     readonly Label headline = new Label();
     readonly Label trayHint = new Label();
-    readonly Button versionsTab = new ActionButton();
+    readonly ActionButton versionsTab = new ActionButton();
     readonly Button protectionTab = new ActionButton();
     readonly Button deviceTab = new ActionButton();
     readonly Button deviceCheck = new ActionButton();
@@ -851,8 +875,12 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         installedDesktopVersion=info.InstalledDesktopVersion;
         installedCodeVersion=info.InstalledCodeVersion;approvedCodeVersion=info.ApprovedCodeVersion;
         installedMatchesApproved=info.InstalledMatchesApproved;
-        DateTimeOffset catalogTime;
+        DateTimeOffset catalogTime=DateTimeOffset.MinValue;
         officialDownloadReady=info.Catalog!=null && info.Catalog.Status=="Checked" && info.Catalog.LastSuccess!=null && DateTimeOffset.TryParse(info.Catalog.LastSuccess.CheckedAt,out catalogTime) && catalogTime<=DateTimeOffset.UtcNow && DateTimeOffset.UtcNow-catalogTime<=TimeSpan.FromHours(6);
+        catalogCheckedAt=catalogTime;
+        catalogUpdate=officialDownloadReady && info.UpdateDecision=="Available" &&
+            NewerDesktopVersion(info.Catalog.LastSuccess.LatestDesktopVersion,installedDesktopVersion)
+            ? info.Catalog.LastSuccess.LatestDesktopVersion:null;
         installedVersions.Text="Desktop "+(info.InstalledDesktopVersion??"未确认")+" · 配套 Code "+(info.InstalledCodeVersion??"未确认")+" · 已核准 Code "+(info.ApprovedCodeVersion??"未确认");
         installedVersions.ForeColor=info.InstalledMatchesApproved?Color.FromArgb(70,79,91):Color.FromArgb(145,99,20);
         if(info.Runtime==null || info.Runtime.Length==0){runtimeVersions.Text="本地 Code：未运行。";runtimeVersions.ForeColor=Color.FromArgb(70,79,91);}
@@ -896,10 +924,33 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     static bool IsDesktopInstallationActive(DesktopUpdateResult d){return d!=null && (d.Status=="PreparingInstall" || d.Status=="PreparingProtection" || d.Status=="AwaitingAuthorization" || d.Status=="Installing" || d.Status=="Maintaining" || d.Status=="AwaitingReadiness");}
     static bool IsDesktopUpdateRetryable(DesktopUpdateResult d){return d!=null && (d.Status=="Ready" || (d.Status=="Failed" && (d.FailureKind=="DesktopUpdateFailed" || d.FailureKind=="PackageResourcesInUse" || d.FailureKind=="InstallPrecondition") && d.Signature=="Valid" && d.PackageHash!=null && System.Text.RegularExpressions.Regex.IsMatch(d.PackageHash,"\\A[A-Fa-f0-9]{64}\\z")));}
     bool ResumeDesktopUpdateOnOpen(){try{var d=ReadDesktopUpdate();RefreshDesktopUpdate();return d!=null && (d.Status=="PreparingInstall" || (!String.IsNullOrEmpty(d.MaintenanceId) && (IsDesktopUpdateActive(d) || d.Status=="Interrupted")));}catch{status.Text="更新记录暂时无法确认，请查看说明并恢复维护。";return true;}}
+    static bool NewerDesktopVersion(string a,string b) {
+        Version x,y;
+        return Version.TryParse(a,out x) && Version.TryParse(b,out y) && x.Build>=0 && y.Build>=0 &&
+            new Version(x.Major,x.Minor,x.Build,Math.Max(0,x.Revision))>new Version(y.Major,y.Minor,y.Build,Math.Max(0,y.Revision));
+    }
+    void ShowVersionBadge(string version,bool ready){
+        bool show=!String.IsNullOrEmpty(version);
+        versionsTab.HasUpdate=show;
+        string name="版本与更新"+(show?"，有新版 Desktop "+version+(ready?"，待安装":""):"");
+        if(versionsTab.AccessibleName!=name)versionsTab.AccessibleName=name;
+        SetUsageHint(versionsTab,show?"Desktop "+version+(ready?" 已核验，待安装":" 可更新"):"查看版本和更新");
+    }
+    void RefreshVersionBadge(DesktopUpdateResult d,bool newer){
+        var now=DateTimeOffset.UtcNow;
+        if(catalogCheckedAt>now || now-catalogCheckedAt>TimeSpan.FromHours(6))officialDownloadReady=false;
+        bool ready=newer && IsDesktopUpdateRetryable(d) && d.Signature=="Valid" && d.PackageHash!=null &&
+            System.Text.RegularExpressions.Regex.IsMatch(d.PackageHash,@"\A[A-Fa-f0-9]{64}\z");
+        string version=ready?d.TargetVersion:officialDownloadReady?catalogUpdate:null;
+        if(IsDesktopInstallationActive(d) || (d!=null && d.Status=="Completed" && SameDesktopVersion(d.TargetVersion,version)))
+            version=null;
+        ShowVersionBadge(version,ready);
+    }
     public void RenderDesktopUpdate(DesktopUpdateResult d) {
         bool active=IsDesktopUpdateActive(d);bool repair=d!=null && d.Status=="Interrupted" && !String.IsNullOrEmpty(d.MaintenanceId);bool recovered=false;
+        bool newer=d!=null && NewerDesktopVersion(d.TargetVersion,installedDesktopVersion);
+        RefreshVersionBadge(d,newer);
         downloadUpdates.Enabled=!updateDispatchBusy && officialDownloadReady && !active && !repair && maintenance.Enabled && check.Enabled;
-        Version target,current;bool newer=d!=null && Version.TryParse(d.TargetVersion,out target) && Version.TryParse(installedDesktopVersion,out current) && new Version(target.Major,target.Minor,target.Build,Math.Max(0,target.Revision))>new Version(current.Major,current.Minor,current.Build,Math.Max(0,current.Revision));
         installUpdates.Enabled=!updateDispatchBusy && !actionBusy && IsDesktopUpdateRetryable(d) && newer && maintenance.Enabled;
         downloadStatus.ForeColor=Color.FromArgb(70,79,91);
         if(d==null){if(!updateDispatchBusy)downloadStatus.Text=desktopCommandError??"尚未下载官方安装包。";return;}
@@ -961,8 +1012,8 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
             return true;
         } catch {return false;}
     }
-    void RefreshDesktopUpdate(){try{var d=ReadDesktopUpdate();RenderDesktopUpdate(d);RenderClientState(IsClaudeOpen(),updateDispatchBusy || IsDesktopInstallationActive(d));}catch{downloadUpdates.Enabled=installUpdates.Enabled=false;downloadStatus.Text="更新记录暂时无法确认，请查看本地说明。";downloadStatus.ForeColor=Color.FromArgb(163,59,42);}}
-    void RefreshDesktopUpdateView(){try{RenderDesktopUpdate(ReadDesktopUpdate());}catch{downloadUpdates.Enabled=installUpdates.Enabled=false;downloadStatus.Text="更新记录暂时无法确认，请查看本地说明。";downloadStatus.ForeColor=Color.FromArgb(163,59,42);}}
+    void RefreshDesktopUpdate(){try{var d=ReadDesktopUpdate();RenderDesktopUpdate(d);RenderClientState(IsClaudeOpen(),updateDispatchBusy || IsDesktopInstallationActive(d));}catch{ShowVersionBadge(null,false);downloadUpdates.Enabled=installUpdates.Enabled=false;downloadStatus.Text="更新记录暂时无法确认，请查看本地说明。";downloadStatus.ForeColor=Color.FromArgb(163,59,42);}}
+    void RefreshDesktopUpdateView(){try{RenderDesktopUpdate(ReadDesktopUpdate());}catch{ShowVersionBadge(null,false);downloadUpdates.Enabled=installUpdates.Enabled=false;downloadStatus.Text="更新记录暂时无法确认，请查看本地说明。";downloadStatus.ForeColor=Color.FromArgb(163,59,42);}}
     public void RenderClientState(bool desktopOpen,bool installing) {
         launch.Text=installing?"更新进行中":activeActionKind=="Start"?"正在核验启动":desktopOpen?"Claude 已打开":"打开 Claude";
         if(desktopOpen && lastDesktopOpen==false && !installing && !PreviewOnly){
@@ -1019,7 +1070,7 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
             if(IsDisposed)return;
             RenderVersionInfo(info);
             if(query)nextCatalogCheck=DateTimeOffset.UtcNow.AddMinutes(info.Catalog!=null && (info.Catalog.Status=="Deferred" || info.Catalog.Status=="Checking")?1:info.Catalog!=null && info.Catalog.Status=="QueryFailed"?15:360);
-        } catch {if(!IsDisposed){updateStatus.Text="版本观察暂未完成，稍后可点击“检查新版”。";updateStatus.ForeColor=Color.FromArgb(145,99,20);if(query)nextCatalogCheck=DateTimeOffset.UtcNow.AddMinutes(15);}}
+        } catch {if(!IsDisposed){officialDownloadReady=false;catalogUpdate=null;RefreshDesktopUpdate();updateStatus.Text="版本观察暂未完成，稍后可点击“检查新版”。";updateStatus.ForeColor=Color.FromArgb(145,99,20);if(query)nextCatalogCheck=DateTimeOffset.UtcNow.AddMinutes(15);}}
         finally{versionBusy=false;if(!IsDisposed)checkUpdates.Enabled=true;}
     }
     MaintenanceResult ReadMaintenance() {
@@ -1104,7 +1155,9 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         else if(reason.Contains("RuntimeReaderUnavailable"))detail="守护未找到可用的 64 位 Python 3。请检查当前 Windows 账号下的 Python 安装及守护日志。";
         else if(reason.Contains("RuntimeEnvironmentUnreadable"))detail="守护无法核验 Claude 的运行环境。请确认 64 位 Python 3 可用，并用同一 Windows 账号打开入口。";
         else if(reason.Contains("RuntimeEnvironmentMismatch"))detail="Claude 的运行环境与核准配置不符。";
-        else if(reason.Contains("UnexpectedRuntimeNetworkPath") || reason.Contains("Fixed egress mismatch"))detail="守护发现未经核准的网络连接或出口。";
+        else if(reason.Contains("Fixed egress mismatch"))detail="专用网络的实际出口与核准出口不一致。";
+        else if(reason.Contains("UnverifiedLocalPreview"))detail="本机预览连接未能核验，请检查开发服务及端口。";
+        else if(reason.Contains("UnexpectedRuntimeNetworkPath"))detail="守护发现未经核准的网络连接，请检查直连或共享代理。";
         status.Text=detail+"\n退出 Claude 和本地 Code 后，点击“维护版本”重新核验并恢复防护。";
         status.ForeColor=Color.FromArgb(163,59,42);networkHealth.ForeColor=status.ForeColor;
         networkHealth.Text="防护已暂停，启动已禁用；专用网络状态待核实。";lastSuccessMessage=null;guardWarning=true;heldControls=true;

@@ -605,6 +605,44 @@ public static class ClaudeGuardNativeListeners {
     }
     [DllImport("iphlpapi.dll")]
     private static extern uint GetExtendedTcpTable(IntPtr table, ref uint size, bool order, uint family, int tableClass, uint reserved);
+    // OWNER_MODULE_CONNECTIONS adds the kernel creation timestamp. Use it
+    // only to prove continuity of already paired local preview connections.
+    public static Dictionary<string,long> Births() {
+        var result=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
+        foreach(uint family in new uint[]{2,23}) {
+            uint size=0;
+            if(GetExtendedTcpTable(IntPtr.Zero,ref size,false,family,7,0)!=122 || size<8 || size>67108864) continue;
+            int capacity=(int)size;
+            IntPtr table=Marshal.AllocHGlobal(capacity);
+            try {
+                if(GetExtendedTcpTable(table,ref size,false,family,7,0)!=0)continue;
+                int count=Marshal.ReadInt32(table), stride=family==2?160:192;
+                if(count<0 || count>(capacity-8)/stride)continue;
+                for(int i=0;i<count;i++) {
+                    IntPtr row=IntPtr.Add(table,8+i*stride);
+                    bool v6=family==23;
+                    if(Marshal.ReadInt32(row,v6?48:0)!=5)continue;
+                    IPAddress local=Ip(row,v6?0:4,v6),remote=Ip(row,v6?24:12,v6);
+                    if(!IPAddress.IsLoopback(local) || !IPAddress.IsLoopback(remote))continue;
+                    int pid=Marshal.ReadInt32(row,v6?52:20);
+                    long stamp=Marshal.ReadInt64(row,v6?56:24);
+                    string k=pid+"|"+local+"|"+Port(row,v6?20:8)+"|"+remote+"|"+Port(row,v6?44:16);
+                    result[k]=result.ContainsKey(k)?0:stamp;
+                }
+            } finally {Marshal.FreeHGlobal(table);}
+        }
+        return result;
+    }
+    private static IPAddress Ip(IntPtr row,int offset,bool v6) {
+        if(!v6)return new IPAddress((long)(uint)Marshal.ReadInt32(row,offset));
+        var b=new byte[16];Marshal.Copy(IntPtr.Add(row,offset),b,0,16);
+        var ip=new IPAddress(b,(long)(uint)Marshal.ReadInt32(row,offset+16));
+        return ip.IsIPv4MappedToIPv6?ip.MapToIPv4():ip;
+    }
+    private static int Port(IntPtr row,int offset) {
+        int p=Marshal.ReadInt32(row,offset);
+        return ((p&255)<<8)|((p>>8)&255);
+    }
     public static ClaudeGuardListenerRow[] Read() {
         var result = new List<ClaudeGuardListenerRow>();
         foreach(uint family in new uint[]{2,23}) {
@@ -654,20 +692,78 @@ function Test-GuardBoundAddress([string]$Bind,[string]$Address) {
 function Test-GuardTcpPassive($Connection) {
     [ClaudeGuardNativeListeners]::IsPassive($Connection.LocalAddress,$Connection.LocalPort,$Connection.RemoteAddress,$Connection.RemotePort)
 }
-function Get-GuardPreviewPeer($Connection,$ListenerPorts,$Established) {
+function Test-GuardLocalEndpoints($Row) {
+    $Row.State -eq 'Established' -and (Test-GuardLoopbackAddress $Row.LocalAddress) -and
+        (Test-GuardLoopbackAddress $Row.RemoteAddress) -and $Row.LocalPort -notin @(10808,10813,10818) -and
+        $Row.RemotePort -notin @(10808,10813,10818) -and $Row.LocalPort -gt 0 -and $Row.RemotePort -gt 0
+}
+function Get-GuardPairBirths {
+    try { [ClaudeGuardNativeListeners]::Births() } catch { @{} }
+}
+function Get-GuardPairStarted([int]$OwnerId) {
+    try { (Get-Process -Id $OwnerId -ErrorAction Stop).StartTime.ToUniversalTime().ToFileTimeUtc() } catch { 0L }
+}
+function Get-GuardDrainingPairs($Prior,$Established,$Listeners,$Births) {
+    # Only an earlier verified connection can outlive its listener. Never
+    # reconstruct a listener for the port or extend the original expiry.
+    $pairs=@{}
+    $now=[Diagnostics.Stopwatch]::GetTimestamp()
+    foreach($proof in $Prior.Values){
+        $age=($now-$proof.At)/[double][Diagnostics.Stopwatch]::Frequency
+        if($age -lt 0 -or $age -gt 150){continue}
+        $client=$Established[$proof.ClientKey];$server=$Established[$proof.ServerKey]
+        if(!$client -or !$server -or $Listeners[[int]$server.LocalPort] -or
+            $client.OwningProcess -ne $proof.ClientPid -or $server.OwningProcess -ne $proof.ServerPid -or
+            $Births["$($proof.ClientPid)|$($proof.ClientKey)"] -ne $proof.ClientBirth -or
+            $Births["$($proof.ServerPid)|$($proof.ServerKey)"] -ne $proof.ServerBirth -or
+            (Get-GuardPairStarted $proof.ServerPid) -ne $proof.ServerStart -or
+            (Get-GuardPairStarted $proof.ClientPid) -ne $proof.ClientStart -or
+            !(Test-GuardTcpPassive $server)){continue}
+        $pairs[$proof.ServerKey]=$proof
+    }
+    return $pairs
+}
+function Save-GuardVerifiedPairs($Connections,$Established,$Listeners,$Births,$Draining,$Approved) {
+    $next=@{}
+    $now=[Diagnostics.Stopwatch]::GetTimestamp()
+    foreach($row in $Connections){
+        if(!(Test-GuardLocalEndpoints $row)){continue}
+        $key=Get-GuardSocketKey $row.RemoteAddress $row.RemotePort $row.LocalAddress $row.LocalPort
+        $server=$Established[$key]
+        if(!$server -or $server.OwningProcess -notin $Approved -or $server.OwningProcess -eq $row.OwningProcess){continue}
+        if($Draining[$key]){$next[$key]=$Draining[$key];continue}
+        $listener=Get-GuardPreviewPeer $row $Listeners $Established
+        if(!$listener){continue}
+        $clientKey=Get-GuardSocketKey $row.LocalAddress $row.LocalPort $row.RemoteAddress $row.RemotePort
+        $clientPid=[int]$row.OwningProcess;$serverPid=[int]$server.OwningProcess
+        $clientBirth=[long]$Births["$clientPid|$clientKey"];$serverBirth=[long]$Births["$serverPid|$key"]
+        if($clientBirth -le 0 -or $serverBirth -le 0){continue}
+        $clientStart=Get-GuardPairStarted $clientPid;$serverStart=Get-GuardPairStarted $serverPid
+        if($clientStart -le 0 -or $serverStart -le 0 -or $clientStart -gt $clientBirth -or $serverStart -gt $serverBirth){continue}
+        $next[$key]=[pscustomobject]@{At=$now;ClientKey=$clientKey;ServerKey=$key;ClientPid=$clientPid;ServerPid=$serverPid
+            ClientStart=$clientStart;ServerStart=$serverStart;ClientBirth=$clientBirth;ServerBirth=$serverBirth;Listener=$listener}
+    }
+    $script:GuardPreviewHistory=$next
+}
+function Get-GuardPreviewPeer($Connection,$ListenerPorts,$Established,$Draining=@{}) {
     if($Connection.State -ne 'Established' -or -not (Test-GuardLoopbackAddress $Connection.RemoteAddress) -or
        $Connection.RemotePort -in @(10808,10813,10818)){return}
     $key=Get-GuardSocketKey $Connection.RemoteAddress $Connection.RemotePort $Connection.LocalAddress $Connection.LocalPort
     $peer=$Established[$key]
     if(-not $peer){return}
+    if($Draining[$key]){return $Draining[$key].Listener}
     foreach($listener in $ListenerPorts[[int]$Connection.RemotePort]){
         if($listener.OwningProcess -eq $peer.OwningProcess -and (Test-GuardBoundAddress $listener.LocalAddress $peer.LocalAddress) -and (Test-GuardTcpPassive $peer)){
             return $listener
         }
     }
 }
-function Test-GuardPreviewInbound($Connection,$ListenerPorts) {
+function Test-GuardPreviewInbound($Connection,$ListenerPorts,$Draining=@{}) {
     if($Connection.State -ne 'Established'){return $false}
+    if($Draining.Count){
+        $key=Get-GuardSocketKey $Connection.LocalAddress $Connection.LocalPort $Connection.RemoteAddress $Connection.RemotePort
+        if($Draining[$key] -and $Draining[$key].ServerPid -eq $Connection.OwningProcess){return $true}
+    }
     foreach($listener in $ListenerPorts[[int]$Connection.LocalPort]){
         if($listener.OwningProcess -ne $Connection.OwningProcess -or -not (Test-GuardBoundAddress $listener.LocalAddress $Connection.LocalAddress)){continue}
         return (Test-GuardTcpPassive $Connection)
@@ -699,6 +795,10 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
             $established[$key]=$row
         }
     }
+    $prior=Get-Variable GuardPreviewHistory -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if(!$prior){$prior=@{}}
+    $births=if($connections.Count){Get-GuardPairBirths}else{@{}}
+    $draining=Get-GuardDrainingPairs $prior $established $listenerPorts $births
     $localServices=@($listeners|Where-Object {$_.OwningProcess -in $descendants -and (Test-GuardLoopbackAddress $_.LocalAddress)})
     $reader=@{
         Clock=[Diagnostics.Stopwatch]::StartNew(); BudgetMilliseconds=$EvidenceBudgetMilliseconds
@@ -721,7 +821,7 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
     # A wildcard listener alone proves nothing. Match the accepted socket's
     # complete reversed tuple and PID before treating it as a preview candidate.
     foreach($connection in $connections){
-        $peer=Get-GuardPreviewPeer $connection $listenerPorts $established
+        $peer=Get-GuardPreviewPeer $connection $listenerPorts $established $draining
         if($peer -and $peer.OwningProcess -notin $pids){$pairedOwners[[int]$peer.OwningProcess]=$true;$pending.Enqueue($peer)}
     }
     foreach($candidate in $candidates){$pending.Enqueue($candidate)}
@@ -768,8 +868,8 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
             # A frontend may call an independently started local API. Verify the
             # receiving owner independently and include its traffic in the same graph.
             foreach($edge in $tcp.Where({$_.OwningProcess -in $previewDescendants -and $_.State -eq 'Established'})){
-                if(Test-GuardPreviewInbound $edge $listenerPorts){continue}
-                $peer=Get-GuardPreviewPeer $edge $listenerPorts $established
+                if(Test-GuardPreviewInbound $edge $listenerPorts $draining){continue}
+                $peer=Get-GuardPreviewPeer $edge $listenerPorts $established $draining
                 if($peer -and $peer.OwningProcess -notin $pids -and $peer.OwningProcess -notin $checkedOwners){
                     $pairedOwners[[int]$peer.OwningProcess]=$true;$pending.Enqueue($peer)
                 }
@@ -784,7 +884,7 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
     $connections+=@($tcp|Where-Object {
         $connection=$_
         $connection.OwningProcess -in $previewDescendants -and $connection.OwningProcess -notin $pids -and $connection.State -in 'Established','SynSent' -and
-        -not (Test-GuardPreviewInbound $connection $listenerPorts)
+        -not (Test-GuardPreviewInbound $connection $listenerPorts $draining)
     })
     # 未建立的本机连接不代表已通过其它服务联网；监听器启动/退出也可能跨越两次快照。
     # 共享代理始终拒绝，已建立的未知本机连接和外部直连仍触发保护。
@@ -792,11 +892,35 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
         (Test-GuardLoopbackAddress $_.RemoteAddress) -and
         $_.State -eq 'SynSent' -and $_.RemotePort -notin @(10808,10813,10818) -and -not (Test-GuardLocalServiceConnection $_ $localServices)
     })
+    # A verified preview/application may create its own socket pair or
+    # accept a callback. Exclude only proven rows, not the process or port.
+    $applicationIds=@($mains + $code | ForEach-Object ProcessId)
+    $internalPairs=[Collections.Generic.List[object]]::new()
+    $callbacks=[Collections.Generic.List[object]]::new()
+    $connections=@($connections|Where-Object {
+        $row=$_
+        if(($row.OwningProcess -notin $applicationIds -and $row.OwningProcess -notin $previewPids) -or
+           -not (Test-GuardLocalEndpoints $row)){return $true}
+        $key=Get-GuardSocketKey $row.LocalAddress $row.LocalPort $row.RemoteAddress $row.RemotePort
+        $reverse=Get-GuardSocketKey $row.RemoteAddress $row.RemotePort $row.LocalAddress $row.LocalPort
+        $peer=$established[$reverse]
+        if(!$peer -or $key -eq $reverse -or $peer.OwningProcess -le 0){return $true}
+        if($peer.OwningProcess -eq $row.OwningProcess){
+            $internalPairs.Add($row)
+            return $false
+        }
+        if($row.OwningProcess -in $applicationIds -and (Test-GuardPreviewInbound $row $listenerPorts) -and
+           @($listenerPorts[[int]$row.LocalPort]|Where-Object {$_ -and $_.OwningProcess -eq $row.OwningProcess -and $_.LocalAddress -eq $row.LocalAddress}).Count){
+            $callbacks.Add($row)
+            return $false
+        }
+        return $true
+    })
     $unexpected=@($connections|Where-Object {
         if(-not (Test-GuardLoopbackAddress $_.RemoteAddress)){$true}
         elseif($_.RemotePort -in @(10808,10813)){$true}
         elseif($_.RemoteAddress -eq '127.0.0.1' -and $_.RemotePort -eq 10818){$false}
-        elseif(($peer=Get-GuardPreviewPeer $_ $listenerPorts $established) -and $peer.OwningProcess -in $previewPids){$false}
+        elseif(($peer=Get-GuardPreviewPeer $_ $listenerPorts $established $draining) -and $peer.OwningProcess -in $previewPids){$false}
         elseif(Test-GuardLocalServiceConnection $_ $localServices){$false}
         else{$_.State -ne 'SynSent'}
     })
@@ -837,9 +961,12 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
         $environments+=$e
         if(-not (Test-GuardRuntimeEnvironment $e)){$issues.Add('RuntimeEnvironmentMismatch')}
     }
+    if(!$issues.Count){
+        Save-GuardVerifiedPairs $connections $established $listenerPorts $births $draining $previewPids
+    }
     $identities=@($pids|ForEach-Object {$running=Get-Process -Id $_ -ErrorAction SilentlyContinue;if($running){@{Pid=$_;Started=$running.StartTime.ToUniversalTime().ToString('o')}}})
     $readerTimeoutPids=@($reader.Failures|Where-Object Outcome -eq 'TimedOut'|Select-Object -ExpandProperty ProcessId -Unique)
-    [pscustomobject]@{Time=[datetime]::UtcNow.ToString('o');Safe=($issues.Count -eq 0);Issues=@($issues);DesktopProcessCount=$desktop.Count;CodeProcessCount=$code.Count;UnexpectedConnections=@($unexpected|Select-Object OwningProcess,LocalAddress,LocalPort,RemoteAddress,RemotePort,State);UnconfirmedLoopbackConnections=@($unconfirmedLoopback|Select-Object OwningProcess,RemoteAddress,RemotePort,State);PreviewServices=$previewServices;PreviewMonitoredPids=$previewDescendants;PreviewServiceChecks=@($previewChecks);ListenerSource='GetExtendedTcpTable/OWNER_PID_LISTENER/IPv4+IPv6';PreviewListeners=@($listeners|Where-Object {$_.OwningProcess -in $checkedOwners}|Select-Object OwningProcess,LocalAddress,LocalPort,ReportedState);Environments=$environments;OwnedPids=@($pids);OwnedProcesses=$identities;EvidenceDeadlineExceeded=$deadlineExceeded;ReaderTimeoutPids=$readerTimeoutPids;EvidenceReaderElapsedMilliseconds=$reader.Clock.ElapsedMilliseconds;RuntimeReaderFailures=$reader.Failures.ToArray();RuntimeEvidenceTimedOut=($timedOutEnvironments.Count -gt 0 -and -not $invalidEnvironments.Count);TimedOutEnvironmentPids=$timedOutEnvironments;InvalidEnvironmentPids=$invalidEnvironments}
+    [pscustomobject]@{Time=[datetime]::UtcNow.ToString('o');Safe=($issues.Count -eq 0);Issues=@($issues);DesktopProcessCount=$desktop.Count;CodeProcessCount=$code.Count;InternalSocketRows=$internalPairs.Count;LocalCallbackCount=$callbacks.Count;DrainingPairCount=$draining.Count;UnexpectedConnections=@($unexpected|Select-Object OwningProcess,LocalAddress,LocalPort,RemoteAddress,RemotePort,State);UnconfirmedLoopbackConnections=@($unconfirmedLoopback|Select-Object OwningProcess,RemoteAddress,RemotePort,State);PreviewServices=$previewServices;PreviewMonitoredPids=$previewDescendants;PreviewServiceChecks=@($previewChecks);ListenerSource='GetExtendedTcpTable/OWNER_PID_LISTENER/IPv4+IPv6';PreviewListeners=@($listeners|Where-Object {$_.OwningProcess -in $checkedOwners}|Select-Object OwningProcess,LocalAddress,LocalPort,ReportedState);Environments=$environments;OwnedPids=@($pids);OwnedProcesses=$identities;EvidenceDeadlineExceeded=$deadlineExceeded;ReaderTimeoutPids=$readerTimeoutPids;EvidenceReaderElapsedMilliseconds=$reader.Clock.ElapsedMilliseconds;RuntimeReaderFailures=$reader.Failures.ToArray();RuntimeEvidenceTimedOut=($timedOutEnvironments.Count -gt 0 -and -not $invalidEnvironments.Count);TimedOutEnvironmentPids=$timedOutEnvironments;InvalidEnvironmentPids=$invalidEnvironments}
 }
 function Get-GuardRuntimeSafety([ValidateRange(1,30000)][int]$EvidenceBudgetMilliseconds=30000,[ValidateRange(1,10000)][int]$ReaderTimeoutMilliseconds=10000) {
     $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -853,6 +980,13 @@ function Get-GuardRuntimeSafety([ValidateRange(1,30000)][int]$EvidenceBudgetMill
         $first=[pscustomobject]@{Time=$snapshot.Time;UnexpectedConnections=$snapshot.UnexpectedConnections;PreviewServiceChecks=$snapshot.PreviewServiceChecks;PreviewListeners=$snapshot.PreviewListeners}
         $snapshot=Get-GuardRuntimeSnapshot -EvidenceBudgetMilliseconds $remaining -ReaderTimeoutMilliseconds $ReaderTimeoutMilliseconds
         $snapshot|Add-Member -NotePropertyName LoopbackRecheck -NotePropertyValue $first
+    }
+    if(!$snapshot.Safe){
+        $script:GuardPreviewHistory=@{}
+        if($snapshot.Issues.Count -eq 1 -and $snapshot.Issues[0] -eq 'UnexpectedRuntimeNetworkPath' -and
+           $snapshot.UnexpectedConnections.Count -and !@($snapshot.UnexpectedConnections|Where-Object {
+               !(Test-GuardLoopbackAddress $_.RemoteAddress) -or $_.RemotePort -in @(10808,10813,10818)
+           }).Count){$snapshot.Issues+=@('UnverifiedLocalPreview')}
     }
     $snapshot
 }

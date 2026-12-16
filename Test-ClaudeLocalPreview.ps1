@@ -16,6 +16,8 @@ try{
         function Get-NetTCPConnection{if($script:enumerationFails){throw 'Fixture TCP enumeration failure'};$script:tcp}
         function Get-GuardTcpListeners{if($script:listenerFails){throw 'Fixture listener inventory failure'};$script:inventory}
         function Test-GuardTcpPassive($row){$row.RemotePort -in @(50000,51111,55078)}
+        function Get-GuardPairBirths{$script:births}
+        $script:births=@{}
         function Join-Path{param($Path,$ChildPath) $ChildPath}
         function Get-GuardReaderPythonCandidates{[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName}
         function Test-GuardReaderPythonPath{$true}
@@ -31,14 +33,19 @@ try{
             [pscustomobject]@{ExitCode=0;TimedOut=$false;Output=($e|ConvertTo-Json -Compress)}
         }
         $pairedCases=@('wildcard-random-port','wildcard-ipv6','dual-stack','wrong-peer-port','wrong-peer-owner','detached-backend','detached-backend-direct','detached-backend-shared','detached-backend-bad-env','wildcard-bad-env','standalone-verified','standalone-unsafe-tls','standalone-unpaired')
-        foreach($name in (@('detached-roadmap','unknown-environment','wrong-account-or-image','pid-reused','reader-timeout','wildcard-listener','ipv6-wildcard-listener','unknown-listener','wrong-address-same-port','shared-proxy-10808','shared-proxy-10813','preview-direct-ipv4','preview-direct-ipv6','preview-shared-proxy','preview-child-direct','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','external-desktop','tcp-enumeration-failure','listener-enumeration-failure','non-listening-bind','gateway-worker','worker-unknown-environment','worker-wildcard-listener','unknown-persistent-recheck','vanished-loopback-recheck')+$pairedCases)){
+        $extraCases=@('self-ipv4','self-ipv6','self-missing','self-other-owner','self-shared','self-plus-direct','self-plus-shared',
+            'callback-v4','callback-v6','callback-missing-peer','callback-active','callback-no-listener','callback-reserved',
+            'drain-ok','drain-expired','drain-other-pid','drain-client-reused','drain-server-reused','drain-port-rebound','drain-no-evidence',
+            'drain-active-open','drain-direct','drain-lost-identity','drain-worker-restarted','drain-unseen')
+        foreach($name in (@('detached-roadmap','unknown-environment','wrong-account-or-image','pid-reused','reader-timeout','wildcard-listener','ipv6-wildcard-listener','unknown-listener','wrong-address-same-port','shared-proxy-10808','shared-proxy-10813','preview-direct-ipv4','preview-direct-ipv6','preview-shared-proxy','preview-child-direct','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','external-desktop','tcp-enumeration-failure','listener-enumeration-failure','non-listening-bind','gateway-worker','worker-unknown-environment','worker-wildcard-listener','unknown-persistent-recheck','vanished-loopback-recheck')+$pairedCases+$extraCases)){
+            $script:GuardPreviewHistory=@{};$script:births=@{}
             $script:processes=@([pscustomobject]@{ProcessId=100;ParentProcessId=1;ExecutablePath='desktop';CommandLine='--proxy-server=http://127.0.0.1:10818'},
                 [pscustomobject]@{ProcessId=200;ParentProcessId=999;ExecutablePath='python';CommandLine='roadmap serve --port 8765'},
                 [pscustomobject]@{ProcessId=201;ParentProcessId=200;ExecutablePath='child';CommandLine=''})
             $connection=[pscustomobject]@{OwningProcess=100;LocalAddress='127.0.0.1';LocalPort=50000;RemoteAddress='127.0.0.1';RemotePort=8765;State='Established'}
             $listener=[pscustomobject]@{OwningProcess=200;LocalAddress='127.0.0.1';LocalPort=8765;RemoteAddress='0.0.0.0';RemotePort=0;State='Listen'}
             $script:tcp=@($connection,$listener);$script:environment=$true;$script:identity=$true;$script:reusePid=$false;$script:timeout=$false;$script:reads=0;$script:enumerationFails=$false;$script:listenerFails=$false;$script:badWorker=$false
-            $safe=$name -in @('detached-roadmap','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','non-listening-bind','gateway-worker','vanished-loopback-recheck','worker-wildcard-listener','wildcard-random-port','wildcard-ipv6','dual-stack','detached-backend','standalone-verified')
+            $safe=$name -in @('self-ipv4','self-ipv6','callback-v4','callback-v6','drain-ok','detached-roadmap','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','non-listening-bind','gateway-worker','vanished-loopback-recheck','worker-wildcard-listener','wildcard-random-port','wildcard-ipv6','dual-stack','detached-backend','standalone-verified')
             switch($name){
                 'unknown-environment' {$script:environment=$false}
                 'wrong-account-or-image' {$script:identity=$false}
@@ -105,10 +112,59 @@ try{
             if($name -eq 'vanished-loopback-recheck'){
                 function Get-NetTCPConnection{if($script:reads -gt 0){@()}else{$script:tcp}}
             }else{function Get-NetTCPConnection{if($script:enumerationFails){throw 'Fixture TCP enumeration failure'};$script:tcp}}
+            if($name -like 'self-*'){
+                $address=if($name -eq 'self-ipv6'){'::1'}else{'127.0.0.1'}
+                $port=if($name -eq 'self-shared'){10808}else{8034}
+                $script:tcp+=[pscustomobject]@{OwningProcess=200;LocalAddress=$address;LocalPort=8033;RemoteAddress=$address;RemotePort=$port;State='Established'}
+                if($name -ne 'self-missing'){
+                    $script:tcp+=[pscustomobject]@{OwningProcess=$(if($name -eq 'self-other-owner'){999}else{200});LocalAddress=$address;LocalPort=$port;RemoteAddress=$address;RemotePort=8033;State='Established'}
+                }
+                if($name -eq 'self-plus-direct'){$script:tcp+=[pscustomobject]@{OwningProcess=200;LocalAddress=$address;LocalPort=55111;RemoteAddress='203.0.113.1';RemotePort=443;State='Established'}}
+                if($name -eq 'self-plus-shared'){$script:tcp+=[pscustomobject]@{OwningProcess=200;LocalAddress=$address;LocalPort=55111;RemoteAddress=$address;RemotePort=10813;State='Established'}}
+            }
+            if($name -like 'callback-*'){
+                $address=if($name -eq 'callback-v6'){'::1'}else{'127.0.0.1'}
+                $port=switch($name){'callback-active'{50001};'callback-reserved'{10813};default{50000}}
+                $script:processes[0].ExecutablePath='code'
+                $script:inventory=@(if($name -ne 'callback-no-listener'){[pscustomobject]@{OwningProcess=100;LocalAddress=$address;LocalPort=6891;ReportedState=2}})
+                $script:tcp=@([pscustomobject]@{OwningProcess=100;LocalAddress=$address;LocalPort=6891;RemoteAddress=$address;RemotePort=$port;State='Established'})
+                if($name -ne 'callback-missing-peer'){$script:tcp+=[pscustomobject]@{OwningProcess=999;LocalAddress=$address;LocalPort=$port;RemoteAddress=$address;RemotePort=6891;State='Established'}}
+            }
+            if($name -like 'drain-*'){
+                $client='100|127.0.0.1|50000|127.0.0.1|8765'
+                $server='200|127.0.0.1|8765|127.0.0.1|50000'
+                $birth=$script:started.ToUniversalTime().ToFileTimeUtc()+10000
+                $script:births=@{$client=$birth;$server=$birth+1}
+                $accept=[pscustomobject]@{OwningProcess=200;LocalAddress='127.0.0.1';LocalPort=8765;RemoteAddress='127.0.0.1';RemotePort=50000;State='Established'}
+                $script:tcp=@($connection,$accept)
+                if($name -ne 'drain-unseen'){
+                    $prior=Get-GuardRuntimeSafety
+                    if(!$prior.Safe -or $script:GuardPreviewHistory.Count -ne 1){throw "No proof built for $name"}
+                    $proof=@($script:GuardPreviewHistory.Values)[0]
+                }
+                $script:inventory=@()
+                switch($name){
+                    'drain-expired' {$proof.At-=151*[Diagnostics.Stopwatch]::Frequency}
+                    'drain-other-pid' {$accept.OwningProcess=555}
+                    'drain-client-reused' {$script:births[$client]++}
+                    'drain-server-reused' {$script:births[$server]++}
+                    'drain-port-rebound' {$listener.OwningProcess=999;$script:inventory=@($listener)}
+                    'drain-no-evidence' {$script:births=@{}}
+                    'drain-active-open' {$accept.RemotePort=50001}
+                    'drain-direct' {$script:tcp+=[pscustomobject]@{OwningProcess=200;LocalAddress='127.0.0.1';LocalPort=55112;RemoteAddress='203.0.113.2';RemotePort=443;State='Established'}}
+                    'drain-lost-identity' {$script:identity=$false}
+                    'drain-worker-restarted' {$proof.ServerStart++}
+                }
+            }
             $thrown=$false
             try{$observed=Get-GuardRuntimeSafety -EvidenceBudgetMilliseconds 3000}catch{if($name -notin @('tcp-enumeration-failure','listener-enumeration-failure')){throw};$thrown=$true}
             if($name -in @('tcp-enumeration-failure','listener-enumeration-failure')){if(-not $thrown){throw 'Enumeration failure was silently approved.'}}
             elseif($observed.Safe -ne $safe){throw ('Local preview regression failed: '+$name+' '+($observed|ConvertTo-Json -Depth 10 -Compress))}
+            if($name -in 'self-ipv4','self-ipv6' -and $observed.InternalSocketRows -ne 2){throw 'Missing internal socket pair.'}
+            if($name -in 'callback-v4','callback-v6' -and $observed.LocalCallbackCount -ne 1){throw 'Missing local passive proof.'}
+            if($name -eq 'drain-ok' -and ($observed.DrainingPairCount -ne 1 -or @($observed.PreviewServices).Count -ne 1 -or @($script:GuardPreviewHistory.Values)[0].At -ne $proof.At)){throw 'Draining connection not reverified or lifetime extended.'}
+            if($name -in 'self-plus-direct','self-plus-shared' -and ($observed.UnexpectedConnections.Count -ne 1 -or $observed.Issues -contains 'UnverifiedLocalPreview')){throw 'Local pair hid a prohibited outgoing connection.'}
+            if($name -eq 'unknown-persistent-recheck' -and $observed.Issues -notcontains 'UnverifiedLocalPreview'){throw 'Persistent unknown loopback was not identified.'}
             if($name -eq 'unknown-persistent-recheck' -and -not $observed.PSObject.Properties['LoopbackRecheck']){throw 'Persistent unknown loopback was not rechecked.'}
             if($name -eq 'detached-roadmap' -and (@($observed.PreviewServices).Count -ne 1 -or 201 -notin $observed.PreviewMonitoredPids)){throw 'Detached service monitoring omitted its child.'}
             [pscustomobject]@{Name=$name;Passed=$true;ExpectedSafe=$safe}

@@ -9,38 +9,43 @@ using System.Windows.Automation;
 using AE=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 
-// Keep the inexpensive local poll independent from opening a native quota panel.
+// An explicit click allows at most one panel operation, on the same Desktop
+// and account. Background reads, incomplete reports and retries never grant it.
 internal sealed class UsageSchedule {
     string scope;
-    long processStart,nextQuota,nextSettings,retryAfter;
-    int? five,weekly;
+    long processStart,requestedAt;
+    int desktopPid;
+    IntPtr handle;
     public long LastFull {get;private set;}
-    public bool Requested {get;private set;}
-    public void Request(){Requested=true;}
-    public void Observe(UsageReader.Snapshot s,UsageBook b){
-        if(scope!=s.Scope || processStart!=s.ProcessStart){
-            scope=s.Scope;processStart=s.ProcessStart;
-            LastFull=nextQuota=nextSettings=retryAfter=0;five=weekly=null;
-        }
-        int? f=s.HistoryReport.Windows[0].Used,w=s.HistoryReport.Windows[1].Used;
-        if(LastFull>0 && ((five!=f || weekly!=w) || b.Windows.Any(x=>x.Waiting(s.At))))
-            nextQuota=Math.Min(nextQuota,LastFull+60);
-        five=f;weekly=w;
+    public long ExpiresAt {get{return requestedAt+60;}}
+    public void Cancel(){requestedAt=0;}
+    public bool Pending(long now){
+        if(now<requestedAt || now-requestedAt>=60)Cancel();
+        return requestedAt>0;
     }
-    public bool QuotaDue(long now){return Requested || (now>=retryAfter && (now>=nextQuota || SettingsDue(now)));}
-    public bool SettingsDue(long now){return Requested || now>=nextSettings;}
+    public void Observe(UsageReader.Snapshot s){
+        if(scope!=s.Scope || processStart!=s.ProcessStart || desktopPid!=s.DesktopPid || handle!=s.Handle){
+            scope=s.Scope;processStart=s.ProcessStart;desktopPid=s.DesktopPid;handle=s.Handle;
+            LastFull=0;Cancel();
+        }
+    }
+    public void Request(UsageReader.Snapshot s,long now){
+        Observe(s);
+        requestedAt=handle!=IntPtr.Zero && processStart>0 && desktopPid>0 && !String.IsNullOrEmpty(scope)?now:0;
+    }
+    public bool Take(UsageReader.Snapshot s,long now,bool ready){
+        Observe(s);
+        if(!Pending(now) || !ready)return false;
+        Cancel();
+        return true;
+    }
     public void Record(UsageReport r,long now){
-        bool complete=r.Complete(now);
-        if(complete){LastFull=now;nextQuota=now+600;retryAfter=0;}
-        else if(r.OpenedQuota)nextQuota=retryAfter=now+120;
-        if(r.VerifiedSettings)nextSettings=now+3600;
-        else if(r.OpenedSettings || (r.OpenedQuota && (Requested || nextSettings<=now)))nextSettings=now+300;
-        if(r.OpenedQuota || (complete && r.VerifiedSettings))Requested=false;
+        if(r.Complete(now))LastFull=now;
     }
     public string Status(UsageBook book,long now) {
         int ready=book.Windows.Count(x=>x.Fresh(now) && x.Until>now && x.TimeSeen>=now-1200);
         if(ready!=3 || LastFull<=0 || LastFull<now-1200)
-            return ready==3?"保留上次额度 · 等待更新":"额度 "+ready+"/3 · 自动补读中";
+            return ready==3?"保留上次额度 · 等待更新":"额度 "+ready+"/3 · 静默同步";
         return "额度 3/3  ·  "+UsageTime.Local(LastFull,UsageTime.Beijing).ToString("HH:mm:ss");
     }
 }
@@ -263,7 +268,7 @@ internal static partial class UsageReader {
             }
         }
     }
-    static void OpenQuota(AE window,AE trigger,Snapshot s,UsageReport report,bool settings,Func<bool> cancelled){
+    static void OpenQuota(AE window,AE trigger,Snapshot s,UsageReport report,Func<bool> cancelled){
         var expand=Pattern<ExpandCollapsePattern>(trigger,ExpandCollapsePattern.Pattern);
         if(expand==null || expand.Current.ExpandCollapseState!=ExpandCollapseState.Collapsed)return;
         var focused=AE.FocusedElement;
@@ -282,7 +287,7 @@ internal static partial class UsageReader {
                 var popup=dialogs[0];
                 ReadMeters(popup,s,report);
                 if(!report.Windows[1].Used.HasValue && watch.ElapsedMilliseconds<600)continue;
-                if(settings)CheckOffers(window,popup,s,report,input,cancelled);
+                CheckOffers(window,popup,s,report,input,cancelled);
                 break;
             }while(watch.ElapsedMilliseconds<950);
         }finally{
@@ -305,7 +310,7 @@ internal static partial class UsageReader {
             }
         }
     }
-    public static UsageReport ReadPanel(Snapshot s,string root,bool due,bool settings,Func<bool> cancelled) {
+    public static UsageReport ReadPanel(Snapshot s,string root,bool manual,Func<bool> cancelled) {
         var report=new UsageReport();
         if(s.Handle==IntPtr.Zero || IsIconic(s.Handle) || cancelled() || !SameDesktop(s,root,false))return report;
         var window=AE.FromHandle(s.Handle);
@@ -319,9 +324,9 @@ internal static partial class UsageReader {
             .Where(b=>IsTrigger(b,s.DesktopPid)).Take(2).ToArray();
         if(triggers.Length==1){
             UsageLabels.Window(report,triggers[0].Current.Name,s.At,s.Zone);
-            if(due && dialogs.Length==0 && Ready(s) && SameDesktop(s,root,true) &&
+            if(manual && dialogs.Length==0 && Ready(s) && SameDesktop(s,root,true) &&
                Find(window,CT.Window).Length==0 && Find(window,CT.Menu).Length==0){
-                try{OpenQuota(window,triggers[0],s,report,settings,cancelled);}
+                try{OpenQuota(window,triggers[0],s,report,cancelled);}
                 catch(ElementNotAvailableException){ /* A closing dialog can invalidate its UIA node. */ }
                 catch(InvalidOperationException){ /* Keep any validated fields, retry later. */ }
                 catch(COMException){ /* Electron rebuilt its accessibility tree. */ }

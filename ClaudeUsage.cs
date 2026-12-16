@@ -50,7 +50,7 @@ internal sealed class UsageBook {
     public List<ResetCard> Cards=new List<ResetCard>();
     public string Plan, Balance, CreditSwitch;
     public long PlanAt, BalanceAt, SwitchAt, CardPageAt;
-    public bool Notify=true;
+    public bool Notify=true,AutoCollect=true;
     public IEnumerable<ResetCard> Ordered(long now){
         return Cards.Where(c=>!c.Removed).OrderBy(c=>c.Active(now)?0:1).ThenBy(c=>c.Until==0?long.MaxValue:c.Until);
     }
@@ -83,7 +83,7 @@ internal sealed class UsageBook {
                 c.State="待核实";
     }
     public string Suggest(ResetCard card,long now) {
-        if(card.Status(now)=="待核实")return "等待 Claude 自动核实。确认可用后才会发送提醒。";
+        if(card.Status(now)=="待核实")return "点击「同步信息」核实。确认可用后才会发送提醒。";
         if(!card.Active(now))return "此卡不再提醒。";
         int[] slots=card.Kind=="5 小时重置"?new[]{0}:card.Kind=="每周重置"?new[]{1}:
             card.Kind=="Fable 重置"?new[]{2,0}:card.Kind=="完全重置"?new[]{0,1,2}:new int[0];

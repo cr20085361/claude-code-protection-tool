@@ -26,13 +26,41 @@ public static class VersionWindowRunner {
    Require(Field<Label>(w,"runtimeVersions").Text.Contains("运行版本未确认")&&!Field<Label>(w,"runtimeVersions").Text.Contains("未运行"),"native-unreadable-running-engine-is-not-absent");
    info.UpdateDecision="Available";info.Catalog.LastSuccess.LatestDesktopVersion="2.26455.1";w.RenderVersionInfo(info);
    Require(Field<Label>(w,"updateStatus").Text.Contains("发现新版 Desktop 2.26455.1"),"native-new-release-prompt");
+   var tab=Field<Button>(w,"versionsTab");var bounds=tab.Bounds;
+   Func<bool> marked=()=>tab.AccessibleName!=null && tab.AccessibleName.Contains("有新版") &&
+        (bool)tab.GetType().GetProperty("HasUpdate").GetValue(tab,null);
+   Require(marked() && tab.AccessibleName.Contains("2.26455.1") && tab.Padding.Right>0,"new-badge-visible-outside-version-page");
+   using(var image=new Bitmap(w.ClientSize.Width,w.ClientSize.Height)){
+    w.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));
+    image.Save(Path.ChangeExtension(args[1],"png"),System.Drawing.Imaging.ImageFormat.Png);
+   }
+   tab.PerformClick();Application.DoEvents();
+   Require(marked() && tab.Bounds==bounds,"opening-page-keeps-badge-and-layout");
+   var d=new ClaudeGuardWindow.DesktopUpdateResult{Status="Installing",TargetVersion="2.26455.1.0"};
+   w.RenderDesktopUpdate(d);Require(!marked(),"installing-no-new-badge");
+   d.Status="Completed";w.RenderDesktopUpdate(d);Require(!marked(),"complete-hides-stale-catalog-badge");
    info.Catalog.Status="QueryFailed";w.RenderVersionInfo(info);
    Require(Field<Label>(w,"updateStatus").Text.Contains("暂未取得")&&Field<Label>(w,"updateStatus").Text.Contains("上次"),"native-query-failure-retains-last-check");
+   Require(!marked() && tab.Padding.Right==0 && tab.Bounds==bounds,"query-failure-does-not-use-old-result");
+   d.Status="Ready";w.RenderDesktopUpdate(d);Require(!marked(),"unsigned-package-is-not-an-update-signal");
+   d.Signature="Valid";d.PackageHash=new string('a',64);
+   w.RenderDesktopUpdate(d);Require(marked() && tab.AccessibleName.Contains("待安装"),"verified-newer-package-retains-badge");
+   d.TargetVersion="2.26454.2";w.RenderDesktopUpdate(d);Require(!marked(),"equal-package-normalizes-revision");
    Require(status.Text=="original-action"&&health.Text=="original-health"&&Field<Button>(w,"launch").Enabled,"version-failure-does-not-change-health-or-start-controls");
    info.Catalog.Status="Checked";info.Catalog.LastSuccess.CheckedAt=DateTimeOffset.UtcNow.AddDays(-2).ToString("o");w.RenderVersionInfo(info);
    Require(Field<Label>(w,"updateStatus").Text.StartsWith("上次检查"),"native-stale-result-labelled-as-history");
+   Require(!marked(),"stale-checked-catalog-cannot-light-badge");
+   info.Catalog.LastSuccess.CheckedAt=DateTimeOffset.UtcNow.AddMinutes(10).ToString("o");w.RenderVersionInfo(info);
+   Require(!marked(),"future-catalog-cannot-light-badge");
+   info.Catalog.LastSuccess.CheckedAt=DateTimeOffset.UtcNow.ToString("o");
+   info.Catalog.LastSuccess.LatestDesktopVersion="2.26454.2";w.RenderVersionInfo(info);
+   Require(!marked(),"inconsistent-decision-not-trusted");
+   info.Catalog.LastSuccess.LatestDesktopVersion="2.26455.1";info.UpdateDecision="Ahead";w.RenderVersionInfo(info);
+   Require(!marked(),"ahead-no-badge");
+   info.UpdateDecision="Available";
    info.Catalog.Status="Deferred";w.RenderVersionInfo(info);
    Require(Field<Label>(w,"updateStatus").Text.Contains("维护或安全暂停"),"native-query-deferred-during-maintenance");
+   Require(!marked(),"deferred-no-badge");
    Require(Field<Button>(w,"checkUpdates").Text=="检查新版"&&Field<Label>(w,"entryVersion").Text.Contains("v1.2.0"),"native-check-button-and-tool-version");
    File.WriteAllText(args[1],new JavaScriptSerializer().Serialize(new{Passed=true,NativeWindow=true,ProductionTouched=false,Count=checks.Count,Checks=checks}));w.Close();
   }return 0;

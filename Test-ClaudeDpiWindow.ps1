@@ -82,6 +82,9 @@ public static class DpiProbe {
                 var launch=(Button)Get(w,"launch");
                 Check(status.Width==(664*native+48)/96,"Native status geometry");
                 Check(Math.Abs(status.Font.Size-10f*native/72)<0.05,"Native font pixels");
+                var versionTab=Get(w,"versionsTab");
+                var badge=versionTab.GetType().GetProperty("HasUpdate");
+                badge.SetValue(versionTab,true,null);
                 var steps=new[]{96,120,144,168,192,216,240,288,144,96,native};
                 foreach(int dpi in steps) {
                     layout.Invoke(w,new object[]{dpi,new Rectangle(0,0,5000,3500)});
@@ -99,6 +102,10 @@ public static class DpiProbe {
                         Check((w.ClientSize.Width>=canvas.Width || w.HorizontalScroll.Visible) &&
                               (w.ClientSize.Height>=canvas.Height || w.VerticalScroll.Visible),"Scrollable full content at "+dpi);
                     }
+                    var tabLabel=TextRenderer.MeasureText(versionTab.Text,versionTab.Font,new Size(2000,1000),TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
+                    Check(versionTab.Padding.Right>=versionTab.Height/2 &&
+                          tabLabel.Width+versionTab.Padding.Right<versionTab.Width &&
+                          versionTab.Right<Get(w,"protectionTab").Left,"Version tab badge fits at "+dpi);
                     Check(status.Font.Unit==GraphicsUnit.Pixel && Math.Abs(status.Font.Size-10f*dpi/72)<0.05,"Font at "+dpi);
                     foreach(string field in new[]{"runtimeVersions","networkCaption","deviceReport","check","gift","syncUsage"}) {
                         var text=Get(w,field);
