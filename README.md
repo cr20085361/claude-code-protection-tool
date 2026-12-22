@@ -2,7 +2,7 @@
 
 面向 **Windows x64、Claude Desktop 及其本地 Code 会话**的桌面安全入口。项目提供专用代理、防火墙与执行门禁核验、后台守护、版本显示，以及官方 Desktop 和配套 Code 的受控更新。
 
-当前源码为 **v1.16.0 · 第 50 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+当前源码为 **v1.16.1 · 第 51 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
 
 入口窗口按所在显示器的缩放比例绘制文字和控件。使用高分屏时可保留 Windows 推荐的缩放设置。
 
@@ -63,7 +63,7 @@ v1.10.0 从根因修复守护低优先级饥饿、同账号管理员 Python 发�
 
 让 Claude 启动项目的开发服务，然后在 Claude 内置浏览器打开它给出的回环地址，例如 `http://127.0.0.1:5173/?page=buy`。端口和页面路径由项目决定。服务可同时监听局域网供手机测试，Claude 使用回环地址；守护同时核验页面连接到的本机 API、进程身份和实际出站连接。
 
-从普通终端独立启动的 Vite、Python `-m http.server` 和 Django `manage.py runserver` 也支持本机预览。其他框架、或终端已有自定义代理时，可在项目目录通过 `Start-ClaudeLocalPreview.ps1` 运行原开发命令。例如，在 PowerShell 7 中将 `$GuardRoot` 设为 ClaudeGuard 的安装目录，然后执行 `& "$GuardRoot\Start-ClaudeLocalPreview.ps1" -FilePath npm.cmd -ArgumentList @('run','dev')`。该命令为本次服务及其子进程设置专用环境。
+从普通终端独立启动且未配置其他代理变量的 Vite、Next.js、Webpack Dev Server、Astro、Nuxt、`http-server`/`serve`/`live-server`、Python `-m http.server`、`manage.py runserver`、Uvicorn、FastAPI、Flask、Streamlit、Hypercorn 与 Waitress 均支持本机预览（完整兼容 Python `-I/-B/-X` 及 Node 安全运行参数）。其他自定义开发脚本或终端已有自定义代理时，可在项目目录通过 `Start-ClaudeLocalPreview.ps1` 运行原开发命令（支持清理自身环境变量的隔离型子进程沿存活同账号父进程继承核验），或在本机 `private/approved-local-previews.json` 中按精确可执行文件与脚本路径显式登记（仅限本机，仍全程审计进程身份、干净代理/TLS 环境与实况出站）。例如，在 PowerShell 7 中将 `$GuardRoot` 设为 ClaudeGuard 的安装目录，然后执行 `& "$GuardRoot\Start-ClaudeLocalPreview.ps1" -FilePath npm.cmd -ArgumentList @('run','dev')`。该命令为本次服务及其子进程设置专用环境。
 
 现有部署升级后台宿主时，在同账号管理员 PowerShell 运行 `./Update-ClaudeSupervisorHost.ps1`。它保存旧宿主、部署和任务备份，在新守护完成连续两轮检查后返回结果。预检及中断恢复见 [部署说明](docs/DEPLOYMENT.md#升级已部署的后台宿主)。
 
@@ -155,7 +155,7 @@ pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
 
 ```mermaid
 flowchart LR
-  A["ClaudeGuard v1.16.0 安全入口"] --> B["健康与生命周期契约"]
+  A["ClaudeGuard v1.16.1 安全入口"] --> B["健康与生命周期契约"]
   A --> U["用量与会话首页"]
   L["本机用量历史与会话摘要"] --> U
   N["Claude Desktop 额度面板和使用情况页"] --> R["读取进度条、重置时间与赠送卡"]
@@ -230,4 +230,5 @@ flowchart LR
   N --> O["v1.14.1 突出剩余额度、倒计时和趋势"]
   O --> P["v1.15.0 空闲时自动读取额度与重置卡"]
   P --> Q["v1.16.0 静默用量、新版提示和本机测试连接核验"]
+  Q --> R["v1.16.1 本机预览参数解析、多框架/隔离脚本核验与拒绝明细诊断"]
 ```

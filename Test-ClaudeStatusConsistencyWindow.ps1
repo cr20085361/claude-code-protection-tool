@@ -248,6 +248,17 @@ public static class StatusConsistencyRunner {
     Invoke(window,"RefreshDesktopUpdate");Require(!ShowsRecovered(window),"incomplete-or-mismatched-evidence-never-resolves-history-"+mutation);
    }
   }
+  Clear();using(var window=Open()){
+   Save("safety-hold.json",new ClaudeGuardWindow.RecoveryResult{Reason="Runtime safety mismatch: UnexpectedRuntimeNetworkPath,UnverifiedLocalPreview"});
+   Refresh(window);
+   Require(Label(window,"status").Contains("本机预览连接未能核验，请检查开发服务及端口。"),"unverified-preview-fallback-without-runtime-safety");
+   Save("runtime-safety.json",new ClaudeGuardWindow.RuntimeSafetySummary{PreviewServiceChecks=new[]{new ClaudeGuardWindow.PreviewCheckSummary{Pid=10836,ProcessName="python.exe",LocalAddress="127.0.0.1",LocalPort=18080,Accepted=false,Reason="EnvironmentMismatch"}}});
+   Refresh(window);
+   Require(Label(window,"status").Contains("127.0.0.1:18080")&&Label(window,"status").Contains("python.exe / PID 10836")&&Label(window,"status").Contains("未匹配受管环境或已核准本地服务"),"unverified-preview-shows-endpoint-process-and-env-mismatch");
+   Save("runtime-safety.json",new ClaudeGuardWindow.RuntimeSafetySummary{PreviewServiceChecks=new[]{new ClaudeGuardWindow.PreviewCheckSummary{Pid=20480,ProcessName="node.exe",LocalAddress="127.0.0.1",LocalPort=5173,Accepted=false,Reason="ProxyEnvConflict"}}});
+   Refresh(window);
+   Require(Label(window,"status").Contains("127.0.0.1:5173")&&Label(window,"status").Contains("node.exe / PID 20480")&&Label(window,"status").Contains("Start-ClaudeLocalPreview.ps1"),"unverified-preview-shows-proxy-env-conflict-guidance");
+  }
   Clear();
  }
  [STAThread]public static int Main(string[] args){

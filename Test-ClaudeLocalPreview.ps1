@@ -21,18 +21,38 @@ try{
         function Join-Path{param($Path,$ChildPath) $ChildPath}
         function Get-GuardReaderPythonCandidates{[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName}
         function Test-GuardReaderPythonPath{$true}
-        function Get-Process{param($Id) [pscustomobject]@{StartTime=if($script:reusePid -and $Id -eq 200){$script:started.AddSeconds($script:reads)}else{$script:started}}}
+        function Get-Process{param($Id)
+            $t=if($script:reusePid -and $Id -eq 200){$script:started.AddSeconds($script:reads)}
+               elseif($name -eq 'inherited-parent-newer' -and $Id -eq 199){$script:started.AddSeconds(5)}
+               elseif($Id -eq 199){$script:started.AddSeconds(-5)}
+               else{$script:started}
+            [pscustomobject]@{StartTime=$t}
+        }
         function Invoke-GuardEnvironmentReader{
             param($PythonPath,$ReaderPath,$ProcessId,$TimeoutMilliseconds,$LocalServicePath,$LocalServiceStarted)
             $script:reads++
             if($script:timeout -and $LocalServicePath){return [pscustomobject]@{ExitCode=124;TimedOut=$true;Output=''}}
+            $isScrubbedChild=($ProcessId -eq 200 -and $name -like 'inherited-*')
+            $isApprovedChild=($ProcessId -eq 200 -and $name -like 'approved-*')
+            $isParent=($ProcessId -eq 199)
+            $parentManaged=($isParent -and $name -ne 'inherited-unmanaged-parent')
+            $proxyClean=($name -notin @('standalone-proxy-conflict','inherited-proxy-conflict','approved-proxy-conflict'))
+            $standaloneKind=$(if($ProcessId -eq 200 -and $name -eq 'standalone-uvicorn'){'uvicorn'}elseif($ProcessId -eq 200 -and $name -like 'standalone-*'){'vite'}else{''})
+            $approvedName=$(if($isApprovedChild){'spms-local-workspace'}else{''})
+            $approvedLoopbackOnly=($name -ne 'approved-wildcard-allowed')
             $e=@{Pid=$ProcessId;ApprovedPath=($ProcessId -eq 100);LocalServiceIdentityVerified=$script:identity;
-                ConfigDirMatches=($script:environment -and -not ($script:badWorker -and $ProcessId -eq 201) -and -not ($ProcessId -eq 200 -and $name -like 'standalone-*'));HttpProxyMatches=$true;HttpsProxyMatches=$true;AllProxyMatches=$true;NoProxyOnlyLoopback=$true;
+                ConfigDirMatches=$(if($isParent){$parentManaged}else{$script:environment -and -not ($script:badWorker -and $ProcessId -eq 201) -and -not ($ProcessId -eq 200 -and ($name -like 'standalone-*' -or $isScrubbedChild -or $isApprovedChild))});
+                HttpProxyMatches=$(if($isParent){$parentManaged}else{-not $isScrubbedChild -and -not $isApprovedChild -and $proxyClean});
+                HttpsProxyMatches=$(if($isParent){$parentManaged}else{-not $isScrubbedChild -and -not $isApprovedChild -and $proxyClean});
+                AllProxyMatches=$(if($isParent){$parentManaged}else{-not $isScrubbedChild -and -not $isApprovedChild -and $proxyClean});
+                NoProxyOnlyLoopback=$(if($isParent){$parentManaged}else{-not $isScrubbedChild -and -not $isApprovedChild});
+                ProxyEnvClean=$(if($isParent){$parentManaged}else{$proxyClean});
+                EnvironmentScrubbed=($isScrubbedChild -and $proxyClean);
                 TlsVerificationEnabled=($name -ne 'standalone-unsafe-tls');UnexpectedTlsOverrideNames=@();UnexpectedProviderOverrideNames=@();
-                StandaloneWebServer=$(if($name -like 'standalone-*'){'vite'}else{''})}
+                StandaloneWebServer=$standaloneKind;ApprovedLocalPreview=$approvedName;ApprovedLocalPreviewLoopbackOnly=$approvedLoopbackOnly}
             [pscustomobject]@{ExitCode=0;TimedOut=$false;Output=($e|ConvertTo-Json -Compress)}
         }
-        $pairedCases=@('wildcard-random-port','wildcard-ipv6','dual-stack','wrong-peer-port','wrong-peer-owner','detached-backend','detached-backend-direct','detached-backend-shared','detached-backend-bad-env','wildcard-bad-env','standalone-verified','standalone-unsafe-tls','standalone-unpaired')
+        $pairedCases=@('wildcard-random-port','wildcard-ipv6','dual-stack','wrong-peer-port','wrong-peer-owner','detached-backend','detached-backend-direct','detached-backend-shared','detached-backend-bad-env','wildcard-bad-env','standalone-verified','standalone-uvicorn','standalone-proxy-conflict','standalone-unsafe-tls','standalone-unpaired','approved-verified','approved-wildcard-rejected','approved-wildcard-allowed','approved-proxy-conflict','approved-direct-outbound','inherited-verified','inherited-unmanaged-parent','inherited-parent-newer','inherited-proxy-conflict','inherited-direct-outbound')
         $extraCases=@('self-ipv4','self-ipv6','self-missing','self-other-owner','self-shared','self-plus-direct','self-plus-shared',
             'callback-v4','callback-v6','callback-missing-peer','callback-active','callback-no-listener','callback-reserved',
             'drain-ok','drain-expired','drain-other-pid','drain-client-reused','drain-server-reused','drain-port-rebound','drain-no-evidence',
@@ -40,12 +60,15 @@ try{
         foreach($name in (@('detached-roadmap','unknown-environment','wrong-account-or-image','pid-reused','reader-timeout','wildcard-listener','ipv6-wildcard-listener','unknown-listener','wrong-address-same-port','shared-proxy-10808','shared-proxy-10813','preview-direct-ipv4','preview-direct-ipv6','preview-shared-proxy','preview-child-direct','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','external-desktop','tcp-enumeration-failure','listener-enumeration-failure','non-listening-bind','gateway-worker','worker-unknown-environment','worker-wildcard-listener','unknown-persistent-recheck','vanished-loopback-recheck')+$pairedCases+$extraCases)){
             $script:GuardPreviewHistory=@{};$script:births=@{}
             $script:processes=@([pscustomobject]@{ProcessId=100;ParentProcessId=1;ExecutablePath='desktop';CommandLine='--proxy-server=http://127.0.0.1:10818'},
-                [pscustomobject]@{ProcessId=200;ParentProcessId=999;ExecutablePath='python';CommandLine='roadmap serve --port 8765'},
+                [pscustomobject]@{ProcessId=200;ParentProcessId=$(if($name -like 'inherited-*'){199}else{999});ExecutablePath='C:\Python311\python.exe';CommandLine='roadmap serve --port 8765'},
                 [pscustomobject]@{ProcessId=201;ParentProcessId=200;ExecutablePath='child';CommandLine=''})
+            if($name -like 'inherited-*'){
+                $script:processes+=@([pscustomobject]@{ProcessId=199;ParentProcessId=999;ExecutablePath='C:\venv\Scripts\python.exe';CommandLine='launcher'})
+            }
             $connection=[pscustomobject]@{OwningProcess=100;LocalAddress='127.0.0.1';LocalPort=50000;RemoteAddress='127.0.0.1';RemotePort=8765;State='Established'}
             $listener=[pscustomobject]@{OwningProcess=200;LocalAddress='127.0.0.1';LocalPort=8765;RemoteAddress='0.0.0.0';RemotePort=0;State='Listen'}
             $script:tcp=@($connection,$listener);$script:environment=$true;$script:identity=$true;$script:reusePid=$false;$script:timeout=$false;$script:reads=0;$script:enumerationFails=$false;$script:listenerFails=$false;$script:badWorker=$false
-            $safe=$name -in @('self-ipv4','self-ipv6','callback-v4','callback-v6','drain-ok','detached-roadmap','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','non-listening-bind','gateway-worker','vanished-loopback-recheck','worker-wildcard-listener','wildcard-random-port','wildcard-ipv6','dual-stack','detached-backend','standalone-verified')
+            $safe=$name -in @('self-ipv4','self-ipv6','callback-v4','callback-v6','drain-ok','detached-roadmap','preview-fixed-proxy','accepted-inbound','listener-state-unknown','owned-service','non-listening-bind','gateway-worker','vanished-loopback-recheck','worker-wildcard-listener','wildcard-random-port','wildcard-ipv6','dual-stack','detached-backend','standalone-verified','standalone-uvicorn','approved-verified','approved-wildcard-allowed','inherited-verified')
             switch($name){
                 'unknown-environment' {$script:environment=$false}
                 'wrong-account-or-image' {$script:identity=$false}
@@ -81,7 +104,7 @@ try{
             if($name -in $pairedCases){
                 $connection.RemotePort=Get-Random -Minimum 20000 -Maximum 40000
                 $listener.LocalPort=$connection.RemotePort
-                $listener.LocalAddress=if($name -in 'wildcard-ipv6','dual-stack'){'::'}else{'0.0.0.0'}
+                $listener.LocalAddress=if($name -in 'wildcard-ipv6','dual-stack'){'::'}elseif($name -in 'approved-verified','approved-proxy-conflict','approved-direct-outbound','inherited-verified','inherited-unmanaged-parent','inherited-parent-newer','inherited-proxy-conflict','inherited-direct-outbound'){'127.0.0.1'}else{'0.0.0.0'}
                 if($name -eq 'wildcard-ipv6'){$connection.LocalAddress='::1';$connection.RemoteAddress='::1'}
                 $accept=[pscustomobject]@{OwningProcess=200;State='Established';LocalAddress=$connection.RemoteAddress;LocalPort=$connection.RemotePort;RemoteAddress=$connection.LocalAddress;RemotePort=$connection.LocalPort}
                 if($name -eq 'dual-stack'){$accept.LocalAddress='::ffff:127.0.0.1';$accept.RemoteAddress='::ffff:127.0.0.1'}
@@ -89,6 +112,9 @@ try{
                 if($name -eq 'wrong-peer-owner'){$accept.OwningProcess=999}
                 if($name -eq 'wildcard-bad-env'){$script:environment=$false}
                 $script:tcp+=@($accept)
+                if($name -in 'approved-direct-outbound','inherited-direct-outbound'){
+                    $script:tcp+=[pscustomobject]@{OwningProcess=200;LocalAddress='127.0.0.1';LocalPort=55119;RemoteAddress='203.0.113.9';RemotePort=443;State='Established'}
+                }
                 if($name -like 'detached-backend*'){
                     $script:processes[2].ParentProcessId=999
                     $script:badWorker=$name -eq 'detached-backend-bad-env'
@@ -167,6 +193,10 @@ try{
             if($name -eq 'unknown-persistent-recheck' -and $observed.Issues -notcontains 'UnverifiedLocalPreview'){throw 'Persistent unknown loopback was not identified.'}
             if($name -eq 'unknown-persistent-recheck' -and -not $observed.PSObject.Properties['LoopbackRecheck']){throw 'Persistent unknown loopback was not rechecked.'}
             if($name -eq 'detached-roadmap' -and (@($observed.PreviewServices).Count -ne 1 -or 201 -notin $observed.PreviewMonitoredPids)){throw 'Detached service monitoring omitted its child.'}
+            if($name -eq 'standalone-proxy-conflict' -and @($observed.PreviewServiceChecks|Where-Object {$_.Reason -eq 'ProxyEnvConflict' -and $_.ProcessName -eq 'python.exe'}).Count -ne 1){throw 'ProxyEnvConflict diagnostic or ProcessName missing.'}
+            if($name -eq 'approved-wildcard-rejected' -and @($observed.PreviewServiceChecks|Where-Object {$_.Reason -eq 'NonLoopbackListener'}).Count -ne 1){throw 'LoopbackOnly approved preview did not reject wildcard listener.'}
+            if($name -eq 'approved-verified' -and @($observed.PreviewServiceChecks|Where-Object {$_.Accepted -and $_.Reason -eq 'VerifiedApprovedLocalPreview'}).Count -ne 1){throw 'Approved local preview acceptance reason mismatch.'}
+            if($name -eq 'inherited-verified' -and @($observed.PreviewServiceChecks|Where-Object {$_.Accepted -and $_.Reason -eq 'VerifiedInheritedPreview'}).Count -ne 1){throw 'Inherited preview acceptance reason mismatch.'}
             [pscustomobject]@{Name=$name;Passed=$true;ExpectedSafe=$safe}
         }
     })
@@ -200,6 +230,70 @@ try{
         $output=& $info.FileName @arguments 2>$null
         if($LASTEXITCODE -eq 0 -or $output){throw ('Native local service negative proof failed: '+$case)}
         $cases+=@([pscustomobject]@{Name=('native-'+$case);Passed=$true})
+    }
+    # Restore real account state after wrong-account negative check, then verify Python flag skipping
+    # (-I -B -X utf8) and machine-local approved preview script matching in BOTH Python and native C# PEB readers.
+    $state=Get-GuardState
+    $state|ConvertTo-Json -Depth 40|Set-Content -LiteralPath (Join-Path $fixture 'private\deployment.json') -Encoding utf8
+    $scriptFile=Join-Path $fixture 'local_preview_stub.py'
+    $otherScript=Join-Path $fixture 'other_stub.py'
+    [IO.File]::WriteAllText($scriptFile,"import socket,time`ns=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); time.sleep(30)`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($otherScript,"import time; time.sleep(30)`n",[Text.UTF8Encoding]::new($false))
+    $pyExe=$info.FileName
+    $allowlistDoc=@{SchemaVersion=1;Entries=@(@{Name='fixture-custom-app';ExecutablePath=$pyExe;ScriptPath=$scriptFile;LoopbackOnly=$true})}
+    $allowlistDoc|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $fixture 'private\approved-local-previews.json') -Encoding utf8
+    $approvedObj=[pscustomobject]@{Names=@('fixture-custom-app');Exes=@($pyExe);Scripts=@($scriptFile);LoopbackOnly=@($true)}
+    $bareInterpObj=[pscustomobject]@{Names=@('bare-python');Exes=@($pyExe);Scripts=@('');LoopbackOnly=@($true)}
+    $customProc=$null;$flagProc=$null;$conflictProc=$null;$otherProc=$null
+    try{
+        $ci=[Diagnostics.ProcessStartInfo]::new();$ci.FileName=$pyExe;$ci.UseShellExecute=$false;$ci.CreateNoWindow=$true
+        foreach($a in @('-I','-B','-X','utf8',$scriptFile,'--port','18080')){$ci.ArgumentList.Add($a)}
+        foreach($k in @('CLAUDE_CONFIG_DIR','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY')){$null=$ci.Environment.Remove($k)}
+        $customProc=[Diagnostics.Process]::Start($ci)
+        $cStarted=$customProc.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $pyCustom=(& $pyExe $reader $customProc.Id --local-service-path $pyExe --local-service-started $cStarted 2>$null)|ConvertFrom-Json
+        $natCustom=(Invoke-GuardNativeEnvironmentRead -ProcessId $customProc.Id -State $state -LocalServicePath $pyExe -LocalServiceStarted $cStarted -ApprovedPreviews $approvedObj).Output|ConvertFrom-Json
+        if($pyCustom.ApprovedLocalPreview -ne 'fixture-custom-app' -or $natCustom.ApprovedLocalPreview -ne 'fixture-custom-app' -or -not $pyCustom.ProxyEnvClean -or -not $natCustom.ProxyEnvClean -or -not $pyCustom.EnvironmentScrubbed -or -not $natCustom.EnvironmentScrubbed){
+            throw ('Native/Python approved preview script proof failed: py='+($pyCustom|ConvertTo-Json -Compress)+' nat='+($natCustom|ConvertTo-Json -Compress))
+        }
+        $natBare=(Invoke-GuardNativeEnvironmentRead -ProcessId $customProc.Id -State $state -LocalServicePath $pyExe -LocalServiceStarted $cStarted -ApprovedPreviews $bareInterpObj).Output|ConvertFrom-Json
+        if($natBare.ApprovedLocalPreview){throw 'Interpreter entry without ScriptPath must be rejected.'}
+        $cases+=@([pscustomobject]@{Name='native-approved-script-with-python-flags-parity';Passed=$true})
+        $cases+=@([pscustomobject]@{Name='native-bare-interpreter-allowlist-rejected';Passed=$true})
+
+        $oi=[Diagnostics.ProcessStartInfo]::new();$oi.FileName=$pyExe;$oi.UseShellExecute=$false;$oi.CreateNoWindow=$true
+        foreach($a in @('-I','-B','-X','utf8',$otherScript)){$oi.ArgumentList.Add($a)}
+        foreach($k in @('CLAUDE_CONFIG_DIR','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY')){$null=$oi.Environment.Remove($k)}
+        $otherProc=[Diagnostics.Process]::Start($oi)
+        $oStarted=$otherProc.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $pyOther=(& $pyExe $reader $otherProc.Id --local-service-path $pyExe --local-service-started $oStarted 2>$null)|ConvertFrom-Json
+        $natOther=(Invoke-GuardNativeEnvironmentRead -ProcessId $otherProc.Id -State $state -LocalServicePath $pyExe -LocalServiceStarted $oStarted -ApprovedPreviews $approvedObj).Output|ConvertFrom-Json
+        if($pyOther.ApprovedLocalPreview -or $natOther.ApprovedLocalPreview){throw 'Unapproved Python script matched allowlist.'}
+        $cases+=@([pscustomobject]@{Name='native-unapproved-script-rejected';Passed=$true})
+
+        $pi=[Diagnostics.ProcessStartInfo]::new();$pi.FileName=$pyExe;$pi.UseShellExecute=$false;$pi.CreateNoWindow=$true
+        foreach($a in @('-I','-B','-X','utf8',$scriptFile)){$pi.ArgumentList.Add($a)}
+        $pi.Environment['HTTP_PROXY']='http://127.0.0.1:10808'
+        $conflictProc=[Diagnostics.Process]::Start($pi)
+        $pStarted=$conflictProc.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $pyConf=(& $pyExe $reader $conflictProc.Id --local-service-path $pyExe --local-service-started $pStarted 2>$null)|ConvertFrom-Json
+        $natConf=(Invoke-GuardNativeEnvironmentRead -ProcessId $conflictProc.Id -State $state -LocalServicePath $pyExe -LocalServiceStarted $pStarted -ApprovedPreviews $approvedObj).Output|ConvertFrom-Json
+        if($pyConf.ProxyEnvClean -or $natConf.ProxyEnvClean -or $pyConf.ApprovedLocalPreview -or $natConf.ApprovedLocalPreview){throw 'Shared proxy env was not rejected for approved script.'}
+        $cases+=@([pscustomobject]@{Name='native-shared-proxy-env-rejected';Passed=$true})
+
+        $fi=[Diagnostics.ProcessStartInfo]::new();$fi.FileName=$pyExe;$fi.UseShellExecute=$false;$fi.CreateNoWindow=$true
+        foreach($a in @('-I','-B','-X','utf8','-m','http.server','0','--bind','127.0.0.1')){$fi.ArgumentList.Add($a)}
+        foreach($k in @('CLAUDE_CONFIG_DIR','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY')){$null=$fi.Environment.Remove($k)}
+        $flagProc=[Diagnostics.Process]::Start($fi)
+        $fStarted=$flagProc.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $pyFlag=(& $pyExe $reader $flagProc.Id --local-service-path $pyExe --local-service-started $fStarted 2>$null)|ConvertFrom-Json
+        $natFlag=(Invoke-GuardNativeEnvironmentRead -ProcessId $flagProc.Id -State $state -LocalServicePath $pyExe -LocalServiceStarted $fStarted -ApprovedPreviews $approvedObj).Output|ConvertFrom-Json
+        if($pyFlag.StandaloneWebServer -ne 'python-http' -or $natFlag.StandaloneWebServer -ne 'python-http'){throw 'Python -I -B -X utf8 -m http.server was not recognized.'}
+        $cases+=@([pscustomobject]@{Name='native-python-flags-http-server-parity';Passed=$true})
+    }finally{
+        foreach($proc in @($customProc,$flagProc,$conflictProc,$otherProc)){
+            if($proc){if(-not $proc.HasExited){$proc.Kill();$null=$proc.WaitForExit(2000)};$proc.Dispose()}
+        }
     }
 }finally{
     if($server){if(-not $server.HasExited){$server.Kill();$null=$server.WaitForExit(2000)};$server.Dispose()}

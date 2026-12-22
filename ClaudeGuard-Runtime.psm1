@@ -257,16 +257,42 @@ public static class ClaudeGuardNativeEnvironment {
         }
     }
 
-    private static string DetectStandaloneWebServer(IntPtr process, ulong parameters, string executable) {
-        byte[] header = ReadExact(process, parameters + 0x70, 16);
+    private static readonly HashSet<string> ProxyToolNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "xray.exe", "v2ray.exe", "v2rayn.exe", "sing-box.exe", "clash.exe", "mihomo.exe",
+        "clash-verge.exe", "privoxy.exe", "tinyproxy.exe", "squid.exe", "mitmproxy.exe",
+        "mitmdump.exe", "mitmweb.exe", "fiddler.exe", "charles.exe", "ssh.exe", "plink.exe",
+        "cloudflared.exe", "ngrok.exe", "frpc.exe", "gost.exe", "ss-local.exe", "trojan.exe",
+        "hysteria.exe"
+    };
+    private static readonly HashSet<string> InterpreterNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "python.exe", "pythonw.exe", "node.exe", "pwsh.exe", "powershell.exe", "cmd.exe",
+        "bun.exe", "deno.exe", "ruby.exe", "perl.exe", "php.exe", "java.exe", "javaw.exe"
+    };
+    private static readonly HashSet<string> NodeSafeFlags = new HashSet<string>(StringComparer.Ordinal) {
+        "--no-warnings", "--no-deprecation", "--enable-source-maps", "--openssl-legacy-provider",
+        "--preserve-symlinks", "--preserve-symlinks-main", "--trace-deprecation", "--trace-warnings",
+        "--experimental-vm-modules", "--experimental-fetch", "--experimental-websocket"
+    };
+    private static readonly string[] NodeSafePrefixes = new string[] {
+        "--max-old-space-size=", "--max-semi-space-size=", "--dns-result-order=",
+        "--unhandled-rejections=", "--title=", "--v8-pool-size="
+    };
+
+    private static string ReadUnicodeString(IntPtr process, ulong address) {
+        byte[] header = ReadExact(process, address, 16);
         ushort length = BitConverter.ToUInt16(header, 0);
         ulong pointer = BitConverter.ToUInt64(header, 8);
         if (length == 0 || length > 32766 || (length % 2) != 0) return "";
-        string raw = Encoding.Unicode.GetString(ReadExact(process, pointer, length));
+        return Encoding.Unicode.GetString(ReadExact(process, pointer, length));
+    }
+
+    private static List<string> ReadProcessArgv(IntPtr process, ulong parameters) {
+        List<string> argv = new List<string>();
+        string raw = ReadUnicodeString(process, parameters + 0x70);
+        if (string.IsNullOrEmpty(raw)) return argv;
         int count;
         IntPtr argvPtr = CommandLineToArgvW(raw, out count);
-        if (argvPtr == IntPtr.Zero) return "";
-        List<string> argv = new List<string>();
+        if (argvPtr == IntPtr.Zero) return argv;
         try {
             for (int i = 1; i < count; i++) {
                 IntPtr itemPtr = Marshal.ReadIntPtr(argvPtr, i * IntPtr.Size);
@@ -275,21 +301,191 @@ public static class ClaudeGuardNativeEnvironment {
         } finally {
             LocalFree(argvPtr);
         }
+        return argv;
+    }
+
+    private static int SkipPythonFlags(List<string> argv) {
+        int i = 0;
+        while (i < argv.Count) {
+            string tok = argv[i];
+            if (!tok.StartsWith("-", StringComparison.Ordinal) || tok.Length < 2) break;
+            if (tok == "-m" || tok == "-c" || tok == "--") break;
+            if (tok == "-X" || tok == "-W") {
+                if (i + 1 >= argv.Count) return argv.Count;
+                i += 2;
+                continue;
+            }
+            if (tok.Length > 2 && (tok.StartsWith("-X", StringComparison.Ordinal) || tok.StartsWith("-W", StringComparison.Ordinal))) {
+                i += 1;
+                continue;
+            }
+            bool allSimple = true;
+            for (int c = 1; c < tok.Length; c++) {
+                if ("bBdEiIOPqsSuvx".IndexOf(tok[c]) < 0) { allSimple = false; break; }
+            }
+            if (allSimple) { i += 1; continue; }
+            break;
+        }
+        return i;
+    }
+
+    private static int SkipNodeFlags(List<string> argv) {
+        int i = 0;
+        while (i < argv.Count) {
+            string tok = argv[i];
+            bool safe = NodeSafeFlags.Contains(tok);
+            if (!safe) {
+                foreach (string prefix in NodeSafePrefixes) {
+                    if (tok.StartsWith(prefix, StringComparison.Ordinal)) { safe = true; break; }
+                }
+            }
+            if (safe) { i += 1; continue; }
+            break;
+        }
+        return i;
+    }
+
+    private static string DetectStandaloneWebServer(List<string> argv, string executable) {
         string imageName = Path.GetFileName(executable).ToLowerInvariant();
-        if (imageName == "node.exe" && argv.Count > 0) {
-            string entry = argv[0].Replace('\\', '/').ToLowerInvariant();
-            if (entry.EndsWith("/node_modules/vite/bin/vite.js", StringComparison.Ordinal) || entry == "node_modules/vite/bin/vite.js") {
-                return "vite";
+        if (imageName == "node.exe") {
+            int idx = SkipNodeFlags(argv);
+            if (idx < argv.Count) {
+                string entry = argv[idx].Replace('\\', '/').ToLowerInvariant();
+                string sub = (idx + 1 < argv.Count) ? argv[idx + 1].ToLowerInvariant() : "";
+                if (entry.EndsWith("/node_modules/vite/bin/vite.js", StringComparison.Ordinal) || entry == "node_modules/vite/bin/vite.js") return "vite";
+                if ((entry.EndsWith("/node_modules/next/dist/bin/next", StringComparison.Ordinal) || entry == "node_modules/next/dist/bin/next") && (sub == "dev" || sub == "start")) return "next";
+                if (entry.EndsWith("/node_modules/webpack-dev-server/bin/webpack-dev-server.js", StringComparison.Ordinal) || entry == "node_modules/webpack-dev-server/bin/webpack-dev-server.js") return "webpack-dev-server";
+                if ((entry.EndsWith("/node_modules/webpack/bin/webpack.js", StringComparison.Ordinal) || entry == "node_modules/webpack/bin/webpack.js") && sub == "serve") return "webpack-dev-server";
+                if ((entry.EndsWith("/node_modules/astro/astro.js", StringComparison.Ordinal) || entry == "node_modules/astro/astro.js") && (sub == "dev" || sub == "preview")) return "astro";
+                if ((entry.EndsWith("/node_modules/nuxt/bin/nuxt.mjs", StringComparison.Ordinal) || entry == "node_modules/nuxt/bin/nuxt.mjs") && (sub == "dev" || sub == "preview")) return "nuxt";
+                if (entry.EndsWith("/node_modules/http-server/bin/http-server", StringComparison.Ordinal) || entry == "node_modules/http-server/bin/http-server") return "node-http-server";
+                if (entry.EndsWith("/node_modules/serve/build/main.js", StringComparison.Ordinal) || entry == "node_modules/serve/build/main.js") return "node-serve";
+                if (entry.EndsWith("/node_modules/live-server/live-server.js", StringComparison.Ordinal) || entry == "node_modules/live-server/live-server.js") return "live-server";
             }
         }
         if (imageName == "python.exe" || imageName == "pythonw.exe") {
-            int offset = (argv.Count > 0 && argv[0] == "-I") ? 1 : 0;
-            if (argv.Count - offset >= 2 && argv[offset] == "-m" && argv[offset + 1] == "http.server" && !argv.Contains("--cgi")) {
-                return "python-http";
+            int idx = SkipPythonFlags(argv);
+            if (idx < argv.Count) {
+                if (argv[idx] == "-m" && idx + 1 < argv.Count) {
+                    string mod = argv[idx + 1].ToLowerInvariant();
+                    string sub = (idx + 2 < argv.Count) ? argv[idx + 2].ToLowerInvariant() : "";
+                    if (mod == "http.server") {
+                        bool hasCgi = false;
+                        for (int j = idx + 2; j < argv.Count; j++) { if (argv[j] == "--cgi") { hasCgi = true; break; } }
+                        if (!hasCgi) return "python-http";
+                    }
+                    if (mod == "uvicorn") return "uvicorn";
+                    if (mod == "fastapi" && (sub == "dev" || sub == "run")) return "fastapi";
+                    if (mod == "flask" && sub == "run") return "flask";
+                    if (mod == "streamlit" && sub == "run") return "streamlit";
+                    if (mod == "hypercorn") return "hypercorn";
+                    if (mod == "waitress") return "waitress";
+                } else if (!argv[idx].StartsWith("-", StringComparison.Ordinal)) {
+                    string entry = argv[idx].Replace('\\', '/').ToLowerInvariant();
+                    string scriptName = Path.GetFileName(argv[idx]).ToLowerInvariant();
+                    string sub = (idx + 1 < argv.Count) ? argv[idx + 1].ToLowerInvariant() : "";
+                    if (scriptName == "manage.py" && sub == "runserver") return "django";
+                    if (entry.EndsWith("/scripts/uvicorn-script.py", StringComparison.Ordinal) || entry.EndsWith("/scripts/uvicorn", StringComparison.Ordinal)) return "uvicorn";
+                    if ((entry.EndsWith("/scripts/fastapi-script.py", StringComparison.Ordinal) || entry.EndsWith("/scripts/fastapi", StringComparison.Ordinal)) && (sub == "dev" || sub == "run")) return "fastapi";
+                    if ((entry.EndsWith("/scripts/flask-script.py", StringComparison.Ordinal) || entry.EndsWith("/scripts/flask", StringComparison.Ordinal)) && sub == "run") return "flask";
+                    if ((entry.EndsWith("/scripts/streamlit-script.py", StringComparison.Ordinal) || entry.EndsWith("/scripts/streamlit", StringComparison.Ordinal)) && sub == "run") return "streamlit";
+                    if (entry.EndsWith("/scripts/hypercorn-script.py", StringComparison.Ordinal) || entry.EndsWith("/scripts/hypercorn", StringComparison.Ordinal)) return "hypercorn";
+                    if (entry.EndsWith("/scripts/waitress-serve-script.py", StringComparison.Ordinal) || entry.EndsWith("/scripts/waitress-serve", StringComparison.Ordinal)) return "waitress";
+                }
             }
-            if (argv.Count - offset >= 2 && Path.GetFileName(argv[offset]).ToLowerInvariant() == "manage.py" && argv[offset + 1] == "runserver") {
-                return "django";
+        }
+        string sub0 = (argv.Count > 0) ? argv[0].ToLowerInvariant() : "";
+        if (imageName == "uvicorn.exe") return "uvicorn";
+        if (imageName == "fastapi.exe" && (sub0 == "dev" || sub0 == "run")) return "fastapi";
+        if (imageName == "flask.exe" && sub0 == "run") return "flask";
+        if (imageName == "streamlit.exe" && sub0 == "run") return "streamlit";
+        if (imageName == "hypercorn.exe") return "hypercorn";
+        if (imageName == "waitress-serve.exe") return "waitress";
+        return "";
+    }
+
+    private static string ExtractScriptArg(List<string> argv, string imageName) {
+        if (imageName == "python.exe" || imageName == "pythonw.exe") {
+            int idx = SkipPythonFlags(argv);
+            return (idx < argv.Count && !argv[idx].StartsWith("-", StringComparison.Ordinal)) ? argv[idx] : "";
+        }
+        if (imageName == "node.exe") {
+            int idx = SkipNodeFlags(argv);
+            return (idx < argv.Count && !argv[idx].StartsWith("-", StringComparison.Ordinal)) ? argv[idx] : "";
+        }
+        foreach (string tok in argv) {
+            if (!tok.StartsWith("-", StringComparison.Ordinal)) return tok;
+        }
+        return "";
+    }
+
+    private static bool IsValidEntryName(string name) {
+        if (string.IsNullOrEmpty(name) || name.Length > 64) return false;
+        foreach (char c in name) {
+            if (!(char.IsLetterOrDigit(c) || c == '.' || c == '_' || c == '-')) return false;
+        }
+        return true;
+    }
+
+    private static string ResolveProcessScript(IntPtr process, ulong parameters, List<string> argv, string imageName) {
+        string scriptArg = ExtractScriptArg(argv, imageName);
+        if (string.IsNullOrEmpty(scriptArg)) return "";
+        string candidate = scriptArg;
+        if (!Path.IsPathRooted(candidate)) {
+            string cwd = ReadUnicodeString(process, parameters + 0x38);
+            if (string.IsNullOrEmpty(cwd)) return "";
+            candidate = Path.Combine(cwd, candidate);
+        }
+        try {
+            if (!File.Exists(candidate)) return "";
+            return ResolveFinalPath(candidate);
+        } catch {
+            return "";
+        }
+    }
+
+    private static string MatchApprovedLocalPreview(IntPtr process, ulong parameters, List<string> argv, string executable, string[] names, string[] exes, string[] scripts, bool[] loopbackFlags, out bool loopbackOnly) {
+        loopbackOnly = true;
+        if (names == null || exes == null || scripts == null || loopbackFlags == null || names.Length == 0) return "";
+        string exeResolved;
+        try {
+            if (!File.Exists(executable)) return "";
+            exeResolved = ResolveFinalPath(executable);
+        } catch { return ""; }
+        string imageName = Path.GetFileName(exeResolved).ToLowerInvariant();
+        if (ProxyToolNames.Contains(imageName)) return "";
+        bool isInterpreter = InterpreterNames.Contains(imageName);
+        string procScriptResolved = isInterpreter ? ResolveProcessScript(process, parameters, argv, imageName) : null;
+        if (isInterpreter && string.IsNullOrEmpty(procScriptResolved)) return "";
+        int count = Math.Min(Math.Min(names.Length, exes.Length), Math.Min(scripts.Length, loopbackFlags.Length));
+        for (int i = 0; i < count; i++) {
+            string name = (names[i] ?? "").Trim();
+            string entryExe = (exes[i] ?? "").Trim();
+            string entryScript = (scripts[i] ?? "").Trim();
+            if (!IsValidEntryName(name) || string.IsNullOrEmpty(entryExe)) continue;
+            string entryExeResolved;
+            try {
+                if (!File.Exists(entryExe)) continue;
+                entryExeResolved = ResolveFinalPath(entryExe);
+            } catch { continue; }
+            if (ProxyToolNames.Contains(Path.GetFileName(entryExeResolved)) || !string.Equals(entryExeResolved, exeResolved, StringComparison.OrdinalIgnoreCase)) continue;
+            if (isInterpreter) {
+                if (string.IsNullOrEmpty(entryScript)) continue;
+                try {
+                    if (!File.Exists(entryScript)) continue;
+                    string entryScriptResolved = ResolveFinalPath(entryScript);
+                    if (!string.Equals(entryScriptResolved, procScriptResolved, StringComparison.OrdinalIgnoreCase)) continue;
+                } catch { continue; }
+            } else if (!string.IsNullOrEmpty(entryScript)) {
+                string actualScript = ResolveProcessScript(process, parameters, argv, imageName);
+                if (string.IsNullOrEmpty(actualScript)) continue;
+                try {
+                    if (!File.Exists(entryScript)) continue;
+                    if (!string.Equals(ResolveFinalPath(entryScript), actualScript, StringComparison.OrdinalIgnoreCase)) continue;
+                } catch { continue; }
             }
+            loopbackOnly = loopbackFlags[i];
+            return name;
         }
         return "";
     }
@@ -332,6 +528,10 @@ public static class ClaudeGuardNativeEnvironment {
     }
 
     public static string ReadJson(int pid, string[] approvedPaths, string userSid, string configDir, string proxyUrl, string localServicePath, long localServiceStarted, bool hasLocalService) {
+        return ReadJson(pid, approvedPaths, userSid, configDir, proxyUrl, localServicePath, localServiceStarted, hasLocalService, null, null, null, null);
+    }
+
+    public static string ReadJson(int pid, string[] approvedPaths, string userSid, string configDir, string proxyUrl, string localServicePath, long localServiceStarted, bool hasLocalService, string[] approvedPreviewNames, string[] approvedPreviewExes, string[] approvedPreviewScripts, bool[] approvedPreviewLoopbackFlags) {
         if (IntPtr.Size != 8) throw new PlatformNotSupportedException("64-bit process required.");
         IntPtr h = OpenProcess(0x0410, false, pid);
         if (h == IntPtr.Zero) throw new IOException("Approved process cannot be opened for read-only evidence.");
@@ -417,11 +617,17 @@ public static class ClaudeGuardNativeEnvironment {
                     && string.IsNullOrEmpty(parsedBase.UserInfo);
             }
 
+            string hp = GetEnv(env, "HTTP_PROXY"), hsp = GetEnv(env, "HTTPS_PROXY"), ap = GetEnv(env, "ALL_PROXY");
+            bool proxyClean = (hp == "" || hp == proxyUrl) && (hsp == "" || hsp == proxyUrl) && (ap == "" || ap == proxyUrl);
+            bool envScrubbed = string.IsNullOrEmpty(GetEnv(env, "CLAUDE_CONFIG_DIR")) && hp == "" && hsp == "" && ap == "";
             string standaloneKind = "";
-            if (localServiceVerified) {
-                string hp = GetEnv(env, "HTTP_PROXY"), hsp = GetEnv(env, "HTTPS_PROXY"), ap = GetEnv(env, "ALL_PROXY");
-                if ((hp == "" || hp == proxyUrl) && (hsp == "" || hsp == proxyUrl) && (ap == "" || ap == proxyUrl)) {
-                    standaloneKind = DetectStandaloneWebServer(h, parameters, image);
+            string approvedPreview = "";
+            bool approvedPreviewLoopbackOnly = true;
+            if (localServiceVerified && proxyClean) {
+                List<string> argv = ReadProcessArgv(h, parameters);
+                standaloneKind = DetectStandaloneWebServer(argv, image);
+                if (string.IsNullOrEmpty(standaloneKind)) {
+                    approvedPreview = MatchApprovedLocalPreview(h, parameters, argv, image, approvedPreviewNames, approvedPreviewExes, approvedPreviewScripts, approvedPreviewLoopbackFlags, out approvedPreviewLoopbackOnly);
                 }
             }
 
@@ -455,6 +661,10 @@ public static class ClaudeGuardNativeEnvironment {
             json.Append(",\"ApprovedPath\":").Append(approvedPath ? "true" : "false");
             json.Append(",\"LocalServiceIdentityVerified\":").Append(localServiceVerified ? "true" : "false");
             json.Append(",\"StandaloneWebServer\":\"").Append(EscapeJson(standaloneKind)).Append("\"");
+            json.Append(",\"ApprovedLocalPreview\":\"").Append(EscapeJson(approvedPreview)).Append("\"");
+            json.Append(",\"ApprovedLocalPreviewLoopbackOnly\":").Append(approvedPreviewLoopbackOnly ? "true" : "false");
+            json.Append(",\"ProxyEnvClean\":").Append(proxyClean ? "true" : "false");
+            json.Append(",\"EnvironmentScrubbed\":").Append(envScrubbed ? "true" : "false");
             json.Append(",\"ConfigDirMatches\":").Append(configMatches ? "true" : "false");
             json.Append(",\"HttpProxyMatches\":").Append(httpMatches ? "true" : "false");
             json.Append(",\"HttpsProxyMatches\":").Append(httpsMatches ? "true" : "false");
@@ -476,12 +686,35 @@ public static class ClaudeGuardNativeEnvironment {
 }
 '@
 }
-function Invoke-GuardNativeEnvironmentRead([int]$ProcessId,$State=$null,[string]$LocalServicePath='',[long]$LocalServiceStarted=0) {
+function Get-GuardApprovedLocalPreviews {
+    $names=[Collections.Generic.List[string]]::new()
+    $exes=[Collections.Generic.List[string]]::new()
+    $scripts=[Collections.Generic.List[string]]::new()
+    $loopbacks=[Collections.Generic.List[bool]]::new()
+    $allowlistPath=if($PSScriptRoot){Join-Path $PSScriptRoot 'private\approved-local-previews.json'}else{''}
+    if($allowlistPath -and [IO.File]::Exists($allowlistPath)){
+        try{
+            $doc=[IO.File]::ReadAllText($allowlistPath,[Text.Encoding]::UTF8)|ConvertFrom-Json
+            if($doc -and $doc.PSObject.Properties['SchemaVersion'] -and $doc.SchemaVersion -eq 1 -and $doc.PSObject.Properties['Entries']){
+                foreach($item in @($doc.Entries)){
+                    if(-not $item -or -not $item.PSObject.Properties['Name'] -or -not $item.PSObject.Properties['ExecutablePath']){continue}
+                    $names.Add([string]$item.Name)
+                    $exes.Add([string]$item.ExecutablePath)
+                    $scripts.Add($(if($item.PSObject.Properties['ScriptPath'] -and $null -ne $item.ScriptPath){[string]$item.ScriptPath}else{''}))
+                    $loopbacks.Add($(if($item.PSObject.Properties['LoopbackOnly'] -and $item.LoopbackOnly -eq $false){$false}else{$true}))
+                }
+            }
+        }catch{}
+    }
+    [pscustomobject]@{Names=$names.ToArray();Exes=$exes.ToArray();Scripts=$scripts.ToArray();LoopbackOnly=$loopbacks.ToArray()}
+}
+function Invoke-GuardNativeEnvironmentRead([int]$ProcessId,$State=$null,[string]$LocalServicePath='',[long]$LocalServiceStarted=0,$ApprovedPreviews=$null) {
     if(-not $State){$State=Get-GuardState}
+    if(-not $ApprovedPreviews){$ApprovedPreviews=Get-GuardApprovedLocalPreviews}
     Initialize-GuardNativeEnvironmentType
     $approved=@([string]$State.Desktop.Path)+@($State.CodePaths|ForEach-Object {[string]$_})
     $hasLocal=-not [string]::IsNullOrEmpty($LocalServicePath)
-    $json=[ClaudeGuardNativeEnvironment]::ReadJson($ProcessId,[string[]]$approved,[string]$State.UserSid,[string]$State.ConfigDir,[string]$State.ProxyUrl,$LocalServicePath,$LocalServiceStarted,$hasLocal)
+    $json=[ClaudeGuardNativeEnvironment]::ReadJson($ProcessId,[string[]]$approved,[string]$State.UserSid,[string]$State.ConfigDir,[string]$State.ProxyUrl,$LocalServicePath,$LocalServiceStarted,$hasLocal,[string[]]$ApprovedPreviews.Names,[string[]]$ApprovedPreviews.Exes,[string[]]$ApprovedPreviews.Scripts,[bool[]]$ApprovedPreviews.LoopbackOnly)
     [pscustomobject]@{ExitCode=0;Output=$json;TimedOut=$false}
 }
 function Test-GuardNativeReaderEligible($Reader) {
@@ -498,6 +731,7 @@ function Test-GuardNativeReaderEligible($Reader) {
                 $state.Reliability -and $state.Reliability.PSObject.Properties['EnvironmentReaderHash'] -and
                 (Get-GuardHash $Reader.Script) -eq $state.Reliability.EnvironmentReaderHash){
                 $Reader['NativeState']=$state
+                $Reader['ApprovedPreviews']=Get-GuardApprovedLocalPreviews
                 $eligible=$true
             }
         }
@@ -521,7 +755,7 @@ function Read-GuardRuntimeEvidence($Reader,[int]$ProcessId,[string]$LocalService
     # while falling back to the isolated Python reader if the target is inaccessible or in test fixtures.
     if(($Reader.BudgetMilliseconds-[int]$Reader.Clock.ElapsedMilliseconds) -gt 0 -and (Test-GuardNativeReaderEligible $Reader)){
         try{
-            $fast=Invoke-GuardNativeEnvironmentRead -ProcessId $ProcessId -State $Reader['NativeState'] -LocalServicePath $LocalServicePath -LocalServiceStarted $LocalServiceStarted
+            $fast=Invoke-GuardNativeEnvironmentRead -ProcessId $ProcessId -State $Reader['NativeState'] -LocalServicePath $LocalServicePath -LocalServiceStarted $LocalServiceStarted -ApprovedPreviews $Reader['ApprovedPreviews']
             if($fast.ExitCode -eq 0 -and $Reader.Clock.ElapsedMilliseconds -lt $Reader.BudgetMilliseconds){
                 return $fast
             }
@@ -770,6 +1004,39 @@ function Test-GuardPreviewInbound($Connection,$ListenerPorts,$Draining=@{}) {
     }
     return $false
 }
+function Test-GuardInheritedPreviewEnvironment($Reader,$Processes,[int[]]$ProtectedPids,[int]$ChildPid,[long]$ChildStarted) {
+    $currentPid=$ChildPid
+    $currentStarted=$ChildStarted
+    $visited=@($ChildPid)
+    for($hop=0;$hop -lt 4;$hop++){
+        $child=@($Processes|Where-Object ProcessId -eq $currentPid|Select-Object -First 1)
+        if($child.Count -ne 1 -or -not $child[0].PSObject.Properties['ParentProcessId']){return $false}
+        $parentPid=[int]$child[0].ParentProcessId
+        if($parentPid -le 0 -or $parentPid -in $visited){return $false}
+        $visited+=@($parentPid)
+        $parent=@($Processes|Where-Object ProcessId -eq $parentPid|Select-Object -First 1)
+        if($parent.Count -ne 1 -or -not $parent[0].ExecutablePath){return $false}
+        $parentLive=Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+        if(-not $parentLive){return $false}
+        $parentStarted=$parentLive.StartTime.ToUniversalTime().ToFileTimeUtc()
+        if($parentStarted -gt $currentStarted){return $false}
+        if($parentPid -in $ProtectedPids){return $true}
+        $parentRead=Read-GuardRuntimeEvidence $Reader $parentPid $parent[0].ExecutablePath $parentStarted
+        if($parentRead){
+            try{
+                $pe=$parentRead.Output|ConvertFrom-Json
+                $parentVerify=Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+                if(-not $parentVerify -or $parentVerify.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $parentStarted){return $false}
+                if($pe.Pid -eq $parentPid -and $pe.LocalServiceIdentityVerified -eq $true){
+                    if(Test-GuardRuntimeEnvironment $pe){return $true}
+                }else{return $false}
+            }catch{return $false}
+        }
+        $currentPid=$parentPid
+        $currentStarted=$parentStarted
+    }
+    return $false
+}
 function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMilliseconds=30000,[ValidateRange(1,10000)][int]$ReaderTimeoutMilliseconds=10000) {
     $d=Get-GuardState
     $processes=@(Get-CimInstance Win32_Process)
@@ -830,10 +1097,11 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
         $candidate=$pending.Dequeue()
         $ownerId=[int]$candidate.OwningProcess
         if($ownerId -in $checkedOwners){continue};$checkedOwners+=@($ownerId)
-        $check=[pscustomobject]@{Pid=$ownerId;LocalAddress=$candidate.LocalAddress;LocalPort=$candidate.LocalPort;Accepted=$false;Reason='OwnerUnavailable'}
+        $check=[pscustomobject]@{Pid=$ownerId;ProcessName='';LocalAddress=$candidate.LocalAddress;LocalPort=$candidate.LocalPort;Accepted=$false;Reason='OwnerUnavailable'}
         $previewChecks.Add($check)
         $owner=@($processes|Where-Object ProcessId -eq $ownerId|Select-Object -First 1)
         if($owner.Count -ne 1 -or -not $owner[0].ExecutablePath){continue}
+        $check.ProcessName=[IO.Path]::GetFileName([string]$owner[0].ExecutablePath)
         if(-not $pairedOwners[$ownerId] -and @($listeners|Where-Object {$_.OwningProcess -eq $ownerId -and -not (Test-GuardLoopbackAddress $_.LocalAddress)}).Count){$check.Reason='NonLoopbackListener';continue}
         try{
             $live=Get-Process -Id $ownerId -ErrorAction Stop
@@ -849,20 +1117,43 @@ function Get-GuardRuntimeSnapshot([ValidateRange(1,30000)][int]$EvidenceBudgetMi
             $e=$read.Output|ConvertFrom-Json
             if($e.Pid -ne $ownerId -or $e.LocalServiceIdentityVerified -ne $true){$check.Reason='IdentityMismatch';continue}
             $managed=Test-GuardRuntimeEnvironment $e
+            $acceptReason='Verified'
             if(-not $managed){
                 # Ordinary web servers do not need Claude's configuration directory.
-                # Restrict independent origins to a recognized entry point, a verified
-                # TCP pair and clean provider, TLS and proxy settings. Audit all peers.
-                $independent=$pairedOwners[$ownerId] -and $e.PSObject.Properties['StandaloneWebServer'] -and
-                    $e.StandaloneWebServer -in @('vite','python-http','django') -and $e.TlsVerificationEnabled -eq $true -and
+                # Restrict independent origins to a recognized entry point, an explicitly
+                # approved machine-local script, or a live managed ancestor when the child
+                # scrubbed its environment; require a verified TCP pair and clean provider,
+                # TLS and proxy settings. Audit all peers and descendants.
+                $proxyClean=if($e.PSObject.Properties['ProxyEnvClean']){[bool]$e.ProxyEnvClean}else{$e.HttpProxyMatches -eq $true -and $e.HttpsProxyMatches -eq $true -and $e.AllProxyMatches -eq $true}
+                $cleanSecurity=$proxyClean -and $e.TlsVerificationEnabled -eq $true -and
                     @($e.UnexpectedTlsOverrideNames).Count -eq 0 -and @($e.UnexpectedProviderOverrideNames).Count -eq 0
-                if(-not $independent){$check.Reason='EnvironmentMismatch';continue}
+                $recognizedStandalone=@('vite','next','webpack-dev-server','astro','nuxt','node-http-server','node-serve','live-server','python-http','django','uvicorn','fastapi','flask','streamlit','hypercorn','waitress')
+                $independent=$pairedOwners[$ownerId] -and $cleanSecurity -and $e.PSObject.Properties['StandaloneWebServer'] -and
+                    $e.StandaloneWebServer -in $recognizedStandalone
+                $approvedLocal=$false
+                $inherited=$false
+                if(-not $independent -and $pairedOwners[$ownerId] -and $cleanSecurity -and $e.PSObject.Properties['ApprovedLocalPreview'] -and -not [string]::IsNullOrEmpty([string]$e.ApprovedLocalPreview)){
+                    $requireLoopback=if($e.PSObject.Properties['ApprovedLocalPreviewLoopbackOnly']){[bool]$e.ApprovedLocalPreviewLoopbackOnly}else{$true}
+                    if($requireLoopback -and @($listeners|Where-Object {$_.OwningProcess -eq $ownerId -and -not (Test-GuardLoopbackAddress $_.LocalAddress)}).Count){
+                        $check.Reason='NonLoopbackListener';continue
+                    }
+                    $approvedLocal=$true
+                }
+                if(-not $independent -and -not $approvedLocal -and $pairedOwners[$ownerId] -and $cleanSecurity -and
+                    $e.PSObject.Properties['EnvironmentScrubbed'] -and $e.EnvironmentScrubbed -eq $true){
+                    $inherited=Test-GuardInheritedPreviewEnvironment $reader $processes $pids $ownerId $started
+                }
+                if(-not $independent -and -not $approvedLocal -and -not $inherited){
+                    $check.Reason=if($e.PSObject.Properties['ProxyEnvClean'] -and $e.ProxyEnvClean -eq $false){'ProxyEnvConflict'}else{'EnvironmentMismatch'}
+                    continue
+                }
+                $acceptReason=if($independent){'VerifiedStandaloneWebServer'}elseif($approvedLocal){'VerifiedApprovedLocalPreview'}else{'VerifiedInheritedPreview'}
                 $standalonePids+=@($ownerId)
             }
             if((Get-Process -Id $ownerId -ErrorAction Stop).StartTime.ToUniversalTime().ToFileTimeUtc() -ne $started){$check.Reason='ProcessIdentityChanged';continue}
             $previewServices+=@([pscustomobject]@{Pid=$ownerId;Started=$live.StartTime.ToUniversalTime().ToString('o');Path=$owner[0].ExecutablePath;IdentityVerified=$true;Environment=$e})
             $previewPids+=@($ownerId)
-            $check.Accepted=$true;$check.Reason=if($managed){'Verified'}else{'VerifiedStandaloneWebServer'}
+            $check.Accepted=$true;$check.Reason=$acceptReason
             $previewDescendants=@($previewPids)
             do{$added=@($processes|Where-Object {$_.ParentProcessId -in $previewDescendants -and $_.ProcessId -notin $previewDescendants}|ForEach-Object ProcessId);$previewDescendants+=@($added)}while($added.Count)
             # A frontend may call an independently started local API. Verify the

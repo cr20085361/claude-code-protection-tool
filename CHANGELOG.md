@@ -1,6 +1,12 @@
 # 更新记录
 
-当前版本 **v1.16.0 · 第 50 次源码迭代**。
+当前版本 **v1.16.1 · 第 51 次源码迭代**。
+
+## v1.16.1 (2026-12-22)
+
+- 修复本机自定义或带常用解释器参数的本地预览服务（如 `python -I -B -X utf8 ...`、`uvicorn`/`fastapi`/`flask`/`next` 及启动后清理自身环境变量的本地隔离应用）被误判 `EnvironmentMismatch` 导致 Claude 突然被守护终止并进入安全暂停的根因问题。
+- 同步修复原生 C# PEB 读取器与隔离 Python 读取器的 Python/Node 解释器参数跳过逻辑（拒绝 `-c`/`-e`/`--eval` 等内联代码执行），扩展常见独立开发服务识别，新增「环境变量清理子进程沿存活同账号受管父进程继承核验」以及本机 `private/approved-local-previews.json` 精确可执行文件+脚本路径显式核准（拒绝代理/隧道工具名、拒绝无脚本裸解释器、默认限定纯回环监听、仍全程审计干净代理/TLS 环境与所有出站 TCP 连接）。
+- 在 `private/runtime-safety.json` 的 `PreviewServiceChecks` 中新增进程文件名（不含路径）并区分 `ProxyEnvConflict` 与 `EnvironmentMismatch`；安全入口在发生 `UnverifiedLocalPreview` 安全暂停时直接显示被拒绝的回环端点、进程名/PID 与具体原因（如提示继承了其他代理变量需用 `Start-ClaudeLocalPreview.ps1`）。
 
 ## v1.16.0 (2026-12-16)
 

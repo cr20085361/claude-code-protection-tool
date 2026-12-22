@@ -377,7 +377,7 @@ runpy.run_path(str(pathlib.Path(__file__).with_name('reader.py')), run_name='__m
         $pyRaw=& $python (Join-Path $fixture 'reader.py') ([string]$parityProc.Id)
         if($LASTEXITCODE -ne 0){throw 'Python reference reader failed on parity child process.'}
         $pyOut=($pyRaw -join '')|ConvertFrom-Json
-        foreach($prop in @('Pid','ApprovedPath','LocalServiceIdentityVerified','StandaloneWebServer','ConfigDirMatches','HttpProxyMatches','HttpsProxyMatches','AllProxyMatches','NoProxyOnlyLoopback','BaseUrlHost','BaseUrlIsOfficialAnthropicApi','AutoUpdaterDisabled','TlsVerificationEnabled')){
+        foreach($prop in @('Pid','ApprovedPath','LocalServiceIdentityVerified','StandaloneWebServer','ApprovedLocalPreview','ApprovedLocalPreviewLoopbackOnly','ProxyEnvClean','EnvironmentScrubbed','ConfigDirMatches','HttpProxyMatches','HttpsProxyMatches','AllProxyMatches','NoProxyOnlyLoopback','BaseUrlHost','BaseUrlIsOfficialAnthropicApi','AutoUpdaterDisabled','TlsVerificationEnabled')){
             if($nativeOut.$prop -ne $pyOut.$prop){throw ("Native PEB reader mismatch on "+$prop+": native="+$nativeOut.$prop+" py="+$pyOut.$prop)}
         }
         if(($nativeOut.ProviderOverrideNames -join ',') -ne ($pyOut.ProviderOverrideNames -join ',') -or ($nativeOut.UnexpectedProviderOverrideNames -join ',') -ne ($pyOut.UnexpectedProviderOverrideNames -join ',') -or ($nativeOut.UnexpectedTlsOverrideNames -join ',') -ne ($pyOut.UnexpectedTlsOverrideNames -join ',')){

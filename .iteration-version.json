@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.16.0",
-  "completed_iterations": 50,
+  "current_version": "v1.16.1",
+  "completed_iterations": 51,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1403,6 +1403,22 @@
         "algorithm": "sha256",
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "7bfb6153300d674d780dd6174c1105fcdd77e7457ce5901e10e270f8d6741f62",
+        "file_count": 101
+      }
+    },
+    {
+      "id": "8e4f9c2a-7b31-4d6e-a519-2c8d3f6a9b14",
+      "from_version": "v1.16.0",
+      "to_version": "v1.16.1",
+      "level": "patch",
+      "summary": "修复带常用解释器参数、多框架及环境变量清理型本地预览服务误判导致的 Claude 保护性退出，新增本机精确路径显式核准与入口拒绝明细诊断",
+      "verification": "Test-ClaudeLocalPreview.ps1 88 项（含 Python -I -B -X 参数跳过、uvicorn/多框架、环境变量清理子进程沿同账号受管父进程继承、本机精确路径核准与裸解释器/非回环/共享代理变量/外部出站拒绝、双端原生 PEB 与 Python 对拍）、Test-ClaudeTcpListenerInventory.ps1、Test-ClaudeSupervisorDecisions.ps1 49 项、Test-ClaudeStatusConsistencyWindow.ps1、Test-ClaudeVersionWindow.ps1、Test-ClaudeDpiWindow.ps1、Test-ClaudeIterationVersionFixtures.ps1、候选与已安装 EXE 1.16.1.0 版本门槛、图标资源与 PS/C# 健康契约检查及实机 PID 10836 双端对拍通过。待用户在界面点击“维护版本”完成同账号管理员授权刷新部署哈希并解除安全暂停。",
+      "recorded_at": "2026-12-22T11:10:00+08:00",
+      "completed_at": "2026-12-22T11:10:00+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "ebac51e7c7fdef4a9d2d302af38c6985b39f188b67fdef88fe1a06157411417e",
         "file_count": 101
       }
     }

@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.16.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.16.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.16.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.16.1.0")]
 
 // The launcher is a single .NET Framework EXE. Opt in before the first HWND,
 // without relying on a machine setting or an adjacent .exe.config file.
@@ -199,7 +199,7 @@ public class GuardDpiForm : Form {
 }
 
 public sealed partial class ClaudeGuardWindow : GuardDpiForm {
-    public const string BuildVersion="v1.16.0";
+    public const string BuildVersion="v1.16.1";
     static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
@@ -1142,6 +1142,37 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     static bool IsCacheRepairTimeout(MaintenanceResult operation) {
         return operation!=null && operation.Status=="Failed" && operation.Reason!=null && operation.Reason.IndexOf("Desktop cache repair timed out",StringComparison.OrdinalIgnoreCase)>=0;
     }
+    string FormatUnverifiedPreviewDetail() {
+        const string fallback="本机预览连接未能核验，请检查开发服务及端口。";
+        try {
+            var path=Path.Combine(root,"private","runtime-safety.json");
+            if(!File.Exists(path))return fallback;
+            var snap=json.Deserialize<RuntimeSafetySummary>(ReadSharedText(path));
+            if(snap==null)return fallback;
+            if(snap.PreviewServiceChecks!=null) {
+                foreach(var c in snap.PreviewServiceChecks) {
+                    if(c==null || c.Accepted)continue;
+                    string ep=String.IsNullOrWhiteSpace(c.LocalAddress)?"127.0.0.1:"+c.LocalPort:(c.LocalAddress+":"+c.LocalPort);
+                    string proc=!String.IsNullOrWhiteSpace(c.ProcessName)?(c.ProcessName+" / PID "+c.Pid):("PID "+c.Pid);
+                    string why="核验未通过";
+                    if(c.Reason=="ProxyEnvConflict")why="带有其他代理变量，请用 Start-ClaudeLocalPreview.ps1 启动";
+                    else if(c.Reason=="NonLoopbackListener")why="存在非回环监听";
+                    else if(c.Reason=="EnvironmentMismatch")why="未匹配受管环境或已核准本地服务";
+                    else if(c.Reason=="IdentityMismatch" || c.Reason=="ProcessIdentityChanged")why="进程身份核验未通过";
+                    else if(c.Reason=="ReaderTimeout" || c.Reason=="EvidenceDeadline")why="进程环境读取超时";
+                    return "本机预览连接未能核验（"+ep+"，"+proc+"："+why+"）。";
+                }
+            }
+            if(snap.UnexpectedConnections!=null) {
+                foreach(var u in snap.UnexpectedConnections) {
+                    if(u==null || String.IsNullOrWhiteSpace(u.RemoteAddress))continue;
+                    if(u.RemoteAddress=="::1" || u.RemoteAddress.StartsWith("127.",StringComparison.Ordinal) || u.RemoteAddress.StartsWith("::ffff:127.",StringComparison.OrdinalIgnoreCase))
+                        return "本机预览连接未能核验（"+u.RemoteAddress+":"+u.RemotePort+"，未匹配已核准监听进程）。";
+                }
+            }
+        }catch{}
+        return fallback;
+    }
     void ShowSafetyHold(string healthReason,MaintenanceResult operation) {
         string reason=healthReason??"";
         try {
@@ -1156,7 +1187,7 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         else if(reason.Contains("RuntimeEnvironmentUnreadable"))detail="守护无法核验 Claude 的运行环境。请确认 64 位 Python 3 可用，并用同一 Windows 账号打开入口。";
         else if(reason.Contains("RuntimeEnvironmentMismatch"))detail="Claude 的运行环境与核准配置不符。";
         else if(reason.Contains("Fixed egress mismatch"))detail="专用网络的实际出口与核准出口不一致。";
-        else if(reason.Contains("UnverifiedLocalPreview"))detail="本机预览连接未能核验，请检查开发服务及端口。";
+        else if(reason.Contains("UnverifiedLocalPreview"))detail=FormatUnverifiedPreviewDetail();
         else if(reason.Contains("UnexpectedRuntimeNetworkPath"))detail="守护发现未经核准的网络连接，请检查直连或共享代理。";
         status.Text=detail+"\n退出 Claude 和本地 Code 后，点击“维护版本”重新核验并恢复防护。";
         status.ForeColor=Color.FromArgb(163,59,42);networkHealth.ForeColor=status.ForeColor;
@@ -1792,6 +1823,9 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     public class MaintenanceView {public bool BlockStart;public bool Observe;public bool Recover;public bool Completed;public bool Failed;public bool Held;public string Message;}
     public class MigrationResult {public bool Success {get;set;}public string ActionId {get;set;}public string StageId {get;set;}public string DesktopVersion {get;set;}public string CodeVersion {get;set;}}
     public class RecoveryResult {public string NextRestart {get;set;}public string Reason {get;set;}}
+    public class RuntimeSafetySummary {public PreviewCheckSummary[] PreviewServiceChecks {get;set;}public RuntimeConnectionSummary[] UnexpectedConnections {get;set;}}
+    public class PreviewCheckSummary {public int Pid {get;set;}public string ProcessName {get;set;}public string LocalAddress {get;set;}public int LocalPort {get;set;}public bool Accepted {get;set;}public string Reason {get;set;}}
+    public class RuntimeConnectionSummary {public int OwningProcess {get;set;}public string RemoteAddress {get;set;}public int RemotePort {get;set;}public string State {get;set;}}
     public class VersionResult {public int SchemaVersion {get;set;}public string InstalledDesktopVersion {get;set;}public string InstalledCodeVersion {get;set;}public string ApprovedCodeVersion {get;set;}public bool InstalledMatchesApproved {get;set;}public RuntimeVersion[] Runtime {get;set;}public CatalogResult Catalog {get;set;}public string UpdateDecision {get;set;}public string ToolVersion {get;set;}}
     public class RuntimeVersion {public int Pid {get;set;}public string StartedAt {get;set;}public string Version {get;set;}public string Identity {get;set;}}
     public class CatalogResult {public string Status {get;set;}public string CheckedAt {get;set;}public PublishedVersion LastSuccess {get;set;}}
