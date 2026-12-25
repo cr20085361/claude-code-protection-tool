@@ -1663,6 +1663,17 @@ function Invoke-NetworkEnvRuntimeWatch {
 
     if ($cfg.DynamicWatchEnabled -and $runtimeBreached -and $protectedRunning -and $cfg.RuntimeEnforcementMode -eq 'StrictTerminate') {
         $terminatedProcs = @(Stop-NetworkEnvProtectedProcesses -Processes $activeProcs)
+        if ($terminatedProcs.Count -gt 0 -and -not $MockProtectedProcesses) {
+            try {
+                $exitMod = Join-Path $PSScriptRoot 'ClaudeGuard-ExitLog.psm1'
+                if (Test-Path -LiteralPath $exitMod) {
+                    Import-Module $exitMod -Force -ErrorAction SilentlyContinue
+                    $topRiskText = if (@($finalReport.TopRisks).Count -gt 0) { (@($finalReport.TopRisks) -join '、') } else { '总风险分超限' }
+                    $termPids = @($terminatedProcs | ForEach-Object { [int]$_.Id } | Where-Object { $_ -gt 0 })
+                    $null = Write-GuardExitEvent -Category 'NetworkRiskTerminated' -Source 'NetworkEnvRuntimeWatch' -Trigger 'StrictTerminate' -Reason ("动态网络风控超限（风险分 {0}/{1}, {2} 级），按策略停止 Claude：{3}" -f $finalReport.Score, $finalReport.Threshold, $finalReport.Grade, $topRiskText) -AffectedPids $termPids -Evidence ([pscustomobject]@{Detail=$finalReport.Summary}) -RegisterSuppress -RootPath $PSScriptRoot
+                }
+            } catch {}
+        }
     }
 
     $prevScore = if ($prevState -and $null -ne $prevState.PSObject.Properties['LastScore']) { [int]$prevState.LastScore } else { [int]$initialReport.Score }

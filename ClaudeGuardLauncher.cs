@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.16.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.16.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.17.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.17.0.0")]
 
 // The launcher is a single .NET Framework EXE. Opt in before the first HWND,
 // without relying on a machine setting or an adjacent .exe.config file.
@@ -199,7 +199,7 @@ public class GuardDpiForm : Form {
 }
 
 public sealed partial class ClaudeGuardWindow : GuardDpiForm {
-    public const string BuildVersion="v1.16.1";
+    public const string BuildVersion="v1.17.0";
     static readonly Color CanvasBg=Color.FromArgb(245,249,249);
     static readonly Color CardBg=Color.White;
     static readonly Color CardBorder=Color.FromArgb(226,232,240);
@@ -377,6 +377,7 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     readonly Button protectionTab = new ActionButton();
     readonly Button deviceTab = new ActionButton();
     readonly Button deviceCheck = new ActionButton();
+    readonly Button exitLogButton = new ActionButton();
     readonly Label deviceReport = new Label();
     readonly Label networkCaption = new Label();
     readonly Label installationCaption = new Label();
@@ -557,9 +558,12 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         StylePrimaryButton(quickFixButton,BrandTeal);
         PlaceButton(refreshScoreButton,"重测评分",206,429,120,38);
         PlaceButton(networkEnvButton,"网络优化",338,429,120,38);
-        PlaceLabel(installationCaption,"本机部署检查",28,304,440,30,10,TextPrimary,true);
+        PlaceLabel(installationCaption,"本机部署检查",28,304,388,30,10,TextPrimary,true);
         PlaceLabel(deviceReport,"检查当前 Windows 账号、运行依赖、守护与防火墙覆盖情况。",28,342,664,136,9.5f,TextSecondary,false);
         deviceReport.TextAlign=ContentAlignment.TopLeft;
+        PlaceButton(exitLogButton,"闪退日志",428,301,126,36);
+        hints.SetToolTip(exitLogButton,"查看 Claude 闪退、崩溃与保护终止的时间和原因记录");
+        exitLogButton.Click+=delegate {ShowExitLogDialog();};
         PlaceButton(deviceCheck,"开始自检",566,301,126,36);
         deviceCheck.Click+=async delegate {await CheckDeviceAsync();};
         PlaceLabel(trayHint,TrayInstructions,28,650,664,24,9,TextMuted,false);
@@ -568,7 +572,7 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
         pages=new Control[][]{
             new Control[]{installedVersions,runtimeVersions,updateStatus,checkUpdates,downloadStatus,downloadUpdates,installUpdates,entryVersion},
             new Control[]{riskSummaryLabel,riskCheckedLabel,gateToggle,thresholdInput,networkCaption,runtimeModeBox,quickFixButton,refreshScoreButton,networkEnvButton},
-            new Control[]{installationCaption,deviceReport,deviceCheck},
+            new Control[]{installationCaption,deviceReport,exitLogButton,deviceCheck},
             BuildUsagePage()
         };
         foreach(var page in pages)Controls.AddRange(page);
@@ -581,6 +585,7 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     public void AttachTray(EventWaitHandle restore) {
         trayMenu=new ContextMenuStrip();
         trayMenu.Items.Add("打开 ClaudeGuard",null,delegate {RestoreFromTray();});
+        trayMenu.Items.Add("查看闪退日志",null,delegate {RestoreFromTray();ShowExitLogDialog();});
         trayMenu.Items.Add(new ToolStripSeparator());
         exitItem=new ToolStripMenuItem("退出入口");
         exitItem.Click+=delegate {
@@ -1832,6 +1837,153 @@ public sealed partial class ClaudeGuardWindow : GuardDpiForm {
     public class PublishedVersion {public string CheckedAt {get;set;}public string LatestDesktopVersion {get;set;}}
     public class DesktopUpdateResult {public int SchemaVersion {get;set;}public string Id {get;set;}public string Status {get;set;}public string TargetVersion {get;set;}public string PackageFile {get;set;}public long PackageBytes {get;set;}public string MaintenanceId {get;set;}public string CompletedAt {get;set;}public string Message {get;set;}public string FailureKind {get;set;}public string Signature {get;set;}public string PackageHash {get;set;}public int WorkerPid {get;set;}public string WorkerStarted {get;set;}public string WorkerPath {get;set;}}
     public class DesktopCommandResult {public string CommandId {get;set;}public string Message {get;set;}}
+    sealed class ExitLogEvidence {
+        public string[] CrashDumps {get;set;}
+        public string[] WindowsEvents {get;set;}
+        public string[] MainLogSignals {get;set;}
+        public string LastMemorySummary {get;set;}
+        public string StderrHint {get;set;}
+        public string Detail {get;set;}
+    }
+    sealed class ExitLogEvent {
+        public string LocalTime {get;set;}
+        public string Time {get;set;}
+        public string Category {get;set;}
+        public string CategoryLabel {get;set;}
+        public bool IsUnexpected {get;set;}
+        public string Source {get;set;}
+        public string Trigger {get;set;}
+        public int? Pid {get;set;}
+        public double? DurationSeconds {get;set;}
+        public int? ExitCode {get;set;}
+        public string ExitCodeHex {get;set;}
+        public string Reason {get;set;}
+        public ExitLogEvidence Evidence {get;set;}
+    }
+    static string FormatExitDuration(double? seconds) {
+        if(!seconds.HasValue || seconds.Value<0)return "";
+        var ts=TimeSpan.FromSeconds(Math.Floor(seconds.Value));
+        if(ts.TotalHours>=1)return String.Format("{0}小时{1}分{2}秒",(int)ts.TotalHours,ts.Minutes,ts.Seconds);
+        if(ts.TotalMinutes>=1)return String.Format("{0}分{1}秒",ts.Minutes,ts.Seconds);
+        return String.Format("{0}秒",ts.Seconds);
+    }
+    string BuildExitLogReport(bool crashesOnly,out int totalCount,out int unexpectedCount,out int shownCount) {
+        totalCount=0;unexpectedCount=0;shownCount=0;
+        var list=new List<ExitLogEvent>();
+        string privateDir=Path.Combine(root,"private");
+        string[] files=new[]{
+            Path.Combine(privateDir,"claude-exit-events.jsonl.previous"),
+            Path.Combine(privateDir,"claude-exit-events.jsonl")
+        };
+        foreach(string f in files) {
+            if(!File.Exists(f))continue;
+            try {
+                string raw=ReadSharedText(f);
+                foreach(string line in raw.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)) {
+                    try {
+                        var ev=json.Deserialize<ExitLogEvent>(line);
+                        if(ev!=null)list.Add(ev);
+                    } catch {}
+                }
+            } catch {}
+        }
+        totalCount=list.Count;
+        foreach(var item in list)if(item.IsUnexpected)unexpectedCount++;
+        list.Reverse();
+        var sb=new StringBuilder();
+        foreach(var ev in list) {
+            if(crashesOnly && !ev.IsUnexpected)continue;
+            if(shownCount>=100)break;
+            shownCount++;
+            string stamp=!String.IsNullOrEmpty(ev.LocalTime)?ev.LocalTime:(ev.Time??"未知时间");
+            string cat=!String.IsNullOrEmpty(ev.CategoryLabel)?ev.CategoryLabel:(ev.Category??"退出");
+            sb.AppendFormat("[{0}] 【{1}】",stamp,cat);
+            if(ev.Pid.HasValue)sb.AppendFormat(" PID={0}",ev.Pid.Value);
+            string dur=FormatExitDuration(ev.DurationSeconds);
+            if(!String.IsNullOrEmpty(dur))sb.Append(" · 运行=").Append(dur);
+            if(!String.IsNullOrEmpty(ev.ExitCodeHex))sb.AppendFormat(" · 退出码={0}({1})",ev.ExitCode,ev.ExitCodeHex);
+            if(!String.IsNullOrEmpty(ev.Trigger))sb.Append(" · 触发=").Append(ev.Trigger);
+            sb.AppendLine();
+            sb.Append("    原因：").AppendLine(String.IsNullOrEmpty(ev.Reason)?"（无详情）":ev.Reason);
+            if(ev.Evidence!=null) {
+                var notes=new List<string>();
+                if(ev.Evidence.CrashDumps!=null && ev.Evidence.CrashDumps.Length>0)notes.Add("崩溃转储: "+String.Join("; ",ev.Evidence.CrashDumps));
+                if(ev.Evidence.WindowsEvents!=null && ev.Evidence.WindowsEvents.Length>0)notes.Add("系统事件: "+String.Join(" || ",ev.Evidence.WindowsEvents));
+                if(!String.IsNullOrEmpty(ev.Evidence.LastMemorySummary))notes.Add(ev.Evidence.LastMemorySummary);
+                if(!String.IsNullOrEmpty(ev.Evidence.StderrHint))notes.Add("stderr: "+ev.Evidence.StderrHint);
+                if(ev.Evidence.MainLogSignals!=null && ev.Evidence.MainLogSignals.Length>0)notes.Add("日志线索: "+String.Join(" || ",ev.Evidence.MainLogSignals));
+                if(!String.IsNullOrEmpty(ev.Evidence.Detail))notes.Add("详情: "+ev.Evidence.Detail);
+                if(notes.Count>0)sb.Append("    证据：").AppendLine(String.Join(" | ",notes.ToArray()));
+            }
+            sb.AppendLine();
+        }
+        if(shownCount==0) {
+            if(totalCount==0)sb.AppendLine("当前暂无 Claude 退出或闪退记录。\r\n\r\n当后台守护运行新版逻辑后，只要发生 Claude 崩溃、异常退出、启动核验失败、网络风控终止或保护守护终止，都会自动将精确时间和原因写入：\r\n"+Path.Combine(privateDir,"claude-exit.log"));
+            else sb.AppendLine("暂无闪退或异常退出记录（共记录了 "+totalCount+" 次正常关闭；取消勾选上方“仅看闪退与异常”可查看全部）。");
+        }
+        return sb.ToString();
+    }
+    void ShowExitLogDialog() {
+        using(var dlg=new GuardDpiForm {
+            Text="Claude 闪退与退出诊断日志 · "+BuildVersion,
+            ClientSize=new Size(760,520),
+            AutoScroll=true,AutoScrollMinSize=new Size(760,520),
+            StartPosition=FormStartPosition.CenterParent,
+            FormBorderStyle=FormBorderStyle.FixedDialog,
+            MaximizeBox=false,MinimizeBox=false,
+            Font=new Font("Microsoft YaHei UI",9.5f),
+            BackColor=CanvasBg,ForeColor=TextPrimary
+        }) {
+            var summary=new Label {
+                Bounds=new Rectangle(20,16,720,24),
+                Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold),
+                ForeColor=Ink,Text="正在读取退出诊断日志……"
+            };
+            var crashesOnlyBox=new CheckBox {
+                Bounds=new Rectangle(20,48,180,26),
+                Text="仅看闪退与异常",Checked=true
+            };
+            var refreshBtn=new ActionButton {Bounds=new Rectangle(486,44,100,32),Text="刷新"};
+            StyleSecondaryButton(refreshBtn);
+            var openFileBtn=new ActionButton {Bounds=new Rectangle(596,44,144,32),Text="打开日志文件"};
+            StyleAccentOutlineButton(openFileBtn,BrandTeal);
+            var box=new TextBox {
+                Bounds=new Rectangle(20,86,720,372),
+                Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,WordWrap=true,
+                BackColor=CardBg,ForeColor=TextPrimary,
+                Font=new Font("Consolas",9.5f)
+            };
+            var pathHint=new Label {
+                Bounds=new Rectangle(20,470,580,28),
+                Font=new Font("Microsoft YaHei UI",8.75f),
+                ForeColor=TextMuted,
+                Text="日志位置："+Path.Combine(root,"private","claude-exit.log")
+            };
+            var closeBtn=new ActionButton {Bounds=new Rectangle(640,468,100,34),Text="关闭"};
+            StyleSecondaryButton(closeBtn);
+            closeBtn.Click+=delegate {dlg.Close();};
+
+            Action reload=delegate {
+                int total,unexpected,shown;
+                box.Text=BuildExitLogReport(crashesOnlyBox.Checked,out total,out unexpected,out shown);
+                summary.Text=String.Format("共 {0} 条退出记录，其中闪退/异常/保护终止 {1} 条（当前显示 {2} 条）",total,unexpected,shown);
+            };
+            crashesOnlyBox.CheckedChanged+=delegate {reload();};
+            refreshBtn.Click+=delegate {reload();};
+            openFileBtn.Click+=delegate {
+                string logPath=Path.Combine(root,"private","claude-exit.log");
+                if(!File.Exists(logPath)) {
+                    MessageBox.Show("尚未生成日志文件（还没有记录到退出或闪退事件）：\n"+logPath,"闪退日志",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                    return;
+                }
+                try {Process.Start(new ProcessStartInfo(logPath){UseShellExecute=true});}
+                catch {MessageBox.Show("无法打开日志文件："+logPath,"闪退日志",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            };
+            dlg.Controls.AddRange(new Control[]{summary,crashesOnlyBox,refreshBtn,openFileBtn,box,pathHint,closeBtn});
+            reload();
+            dlg.ShowDialog(this);
+        }
+    }
 }
 public static class Launcher {
     static string ApprovedShell(string root) {

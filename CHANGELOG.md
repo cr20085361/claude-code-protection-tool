@@ -1,6 +1,12 @@
 # 更新记录
 
-当前版本 **v1.16.1 · 第 51 次源码迭代**。
+当前版本 **v1.17.0 · 第 52 次源码迭代**。
+
+## v1.17.0 (2026-12-25)
+
+- 修复因 `v1.12.0` 注入 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` 与 `DISABLE_TELEMETRY=1` 导致 Claude Code 跳过 GrowthBook 远程特性开关、会话开启远程控制（Remote Control）始终报 `"Remote Control initialization failed"` 的根因问题；启动环境改为清除这两个阻断变量，同时完整保留 `DISABLE_AUTOUPDATER=1`、`DISABLE_ERROR_REPORTING=1`、`CLAUDE_CONFIG_DIR`、固定代理、防火墙、WebRTC/DNS 及 `TZ`/`LANG` 围栏，不降级任何网络隔离。
+- 新增 Claude 闪退与异常退出诊断日志能力（`ClaudeGuard-ExitLog.psm1`、`Get-ClaudeExitLog.ps1` 及 `Test-ClaudeExitLog.ps1`）：覆盖保护守护终止（含运行时违规连接明细）、动态网络风控终止、启动核验失败回滚，以及后台守护对 `Claude.exe` 主进程崩溃/闪退的实时追踪，自动归因退出时间、持续时长、Windows/V8 退出码、Crashpad `.dmp` 转储、Windows Application 事件日志（1000/1001）与 `main.log` 内存/错误线索，脱敏写入 `private/claude-exit.log` 与 `private/claude-exit-events.jsonl`。
+- 安全入口在「设备自检」页与系统托盘右键菜单新增「闪退日志」查看器（适配逐显示器高分屏 DPI），支持仅看闪退与异常、刷新及一键打开日志文件。
 
 ## v1.16.1 (2026-12-22)
 

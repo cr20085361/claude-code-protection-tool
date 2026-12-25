@@ -2,7 +2,7 @@
 
 面向 **Windows x64、Claude Desktop 及其本地 Code 会话**的桌面安全入口。项目提供专用代理、防火墙与执行门禁核验、后台守护、版本显示，以及官方 Desktop 和配套 Code 的受控更新。
 
-当前源码为 **v1.16.1 · 第 51 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
+当前源码为 **v1.17.0 · 第 52 次源码迭代**。采用 [MIT 许可证](LICENSE)。本工具与 Anthropic 无隶属关系，不保证账号不受限制，也不改变服务的支持地区或使用政策。
 
 入口窗口按所在显示器的缩放比例绘制文字和控件。使用高分屏时可保留 Windows 推荐的缩放设置。
 
@@ -42,6 +42,8 @@ pwsh -NoProfile -File .\Test-ClaudeIconDeployment.ps1
 - 入口在启动、检查和登录前核对 Desktop 辅助程序清单。托盘空闲时暂停版本轮询，受保护会话运行时保留巡检。
 
 ### 历史版本说明
+
+v1.17.0 恢复本地会话远程控制（Remote Control）能力，并新增 Claude 闪退与异常退出诊断日志体系：(1) **恢复远程控制**：[`ClaudeGuard.psm1`](ClaudeGuard.psm1) 的 `New-GuardDesktopEnvironment` 移除对 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 与 `DISABLE_TELEMETRY` 的注入（并清除外部父进程可能带入的同名变量），消除 Claude Code 跳过远程特性开关（GrowthBook）导致会话开启 Remote Control 立即报 `"Remote Control initialization failed"` 的根因；仍完整保留 `DISABLE_AUTOUPDATER=1`、`DISABLE_ERROR_REPORTING=1`、`CLAUDE_CONFIG_DIR`、固定代理、全包防火墙、WebRTC/DNS 与 `TZ`/`LANG` 围栏，不降级任何网络隔离；(2) **闪退时间与原因诊断日志**：新增 `ClaudeGuard-ExitLog.psm1` 与 `Get-ClaudeExitLog.ps1`，在后台守护中持续追踪 `Claude.exe` 主进程退出状态，统一记录保护守护主动终止（含 `SafetyHold` / 运行时安全违规连接明细 / 网卡或代理异常）、动态网络风控终止、启动校验回滚失败，以及 Claude 自身崩溃/异常闪退的精确本地时间、持续时长、退出码（解析 `0xC0000005` / `0xE0000008` OOM / `0xC0000409` 等常见异常）、Crashpad 崩溃转储、Windows 应用程序事件日志（Event 1000/1001）与 `main.log` 内存/错误线索，分别写入可读的 `private/claude-exit.log` 与结构化 `private/claude-exit-events.jsonl`（自动脱敏与 512 KB 轮转）；安全入口在「设备自检」页与托盘右键菜单新增「闪退日志」窗口，支持按闪退过滤、刷新与一键打开日志文件。
 
 v1.12.1 修复 `v1.12.0` 启动 Claude Desktop 时触发官方命令行防篡改拒启导致“未能确认 Claude 使用专用连接”的根因问题：官方 Desktop `19.x` 明确禁止 `--host-resolver-rules` 等调试/网络覆写开关（触发 `Claude: refusing to start — a debugging or network-override switch is present on the command line.` 并秒退）；移除 `--host-resolver-rules`（保留 `--proxy-server` 代理端解析、`--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--lang=en-US`、进程级 `TZ`/`LANG`/静默遥测与全包 39 条防火墙阻断，不降级任何网络隔离），同时在 `Assert-GuardDesktopNetwork` 增加主进程提前退出秒级快败与 `stderr` 诊断透传，并在 `Test-ClaudeFenceAndSpeed.ps1` 加入官方禁用开关防回归检查。
 
@@ -139,6 +141,7 @@ pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
 | `ClaudeGuard-DesktopUpdate.psm1`、`Invoke-ClaudeDesktopUpdate.ps1` | 官方包和配套 Code 下载核验、安装及维护接续 |
 | `Update-ClaudeGuard.ps1`、`Repair-ClaudeCodeContext-Admin.ps1`、`ClaudeGuard-CacheRepair.psm1` | 版本防护迁移、双上下文缓存检查、有限预算与阶段证据、备份及回滚恢复 |
 | `ClaudeGuard-Cleanup.psm1`、`Invoke-ClaudeGuardCleanup.ps1` | 新版本部署验收通过后的旧包/旧载荷/旧缓存/孤立防火墙规则自动清理与三缓存 NTFS 硬链接去重 |
+| `ClaudeGuard-ExitLog.psm1`、`Get-ClaudeExitLog.ps1` | Claude 闪退/崩溃/保护终止的时间与多源原因归因日志及命令行查询工具 |
 | `Read-DesktopCodeManifest.cjs`、`Expand-VerifiedCode.cjs` | 读取官方包内元数据、验证并解压配套 Code |
 
 入口与后台宿主的 Windows x64 离线程序包及 SHA256 校验文件见 [GitHub Releases](https://github.com/cr20085361/claude-code-protection-tool/releases)。安装文件后，按[部署说明](docs/DEPLOYMENT.md)完成当前机器的防护配置和验收。版本沿革见 [CHANGELOG.md](CHANGELOG.md) 和 [.iteration-version.json](.iteration-version.json)。[PUBLICATION.json](PUBLICATION.json) 保留首次 v1.3.0 公开同步的历史校验值。
@@ -155,7 +158,7 @@ pwsh -NoProfile -File .\Test-ClaudeIterationVersion.ps1
 
 ```mermaid
 flowchart LR
-  A["ClaudeGuard v1.16.1 安全入口"] --> B["健康与生命周期契约"]
+  A["ClaudeGuard v1.17.0 安全入口"] --> B["健康与生命周期契约"]
   A --> U["用量与会话首页"]
   L["本机用量历史与会话摘要"] --> U
   N["Claude Desktop 额度面板和使用情况页"] --> R["读取进度条、重置时间与赠送卡"]
@@ -231,4 +234,5 @@ flowchart LR
   O --> P["v1.15.0 空闲时自动读取额度与重置卡"]
   P --> Q["v1.16.0 静默用量、新版提示和本机测试连接核验"]
   Q --> R["v1.16.1 本机预览参数解析、多框架/隔离脚本核验与拒绝明细诊断"]
+  R --> S["v1.17.0 恢复远程控制与 Claude 闪退时间/原因诊断日志"]
 ```

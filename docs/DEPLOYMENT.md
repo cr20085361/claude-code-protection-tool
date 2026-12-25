@@ -1,6 +1,6 @@
 # 部署与构建边界
 
-当前源码为 v1.16.1，初始化从本机受限的 bootstrap 文件读取节点及目录。每台 Windows x64 设备须单独部署。目前尚未完成多台实机验收。
+当前源码为 v1.17.0，初始化从本机受限的 bootstrap 文件读取节点及目录。每台 Windows x64 设备须单独部署。目前尚未完成多台实机验收。
 
 ### 用量信息和重置卡
 
@@ -125,6 +125,8 @@ v1.3.0 已产生的资源占用失败可能留下安全暂停。已核验的失�
 版本显示、代理监听、旧成功记录均不能代替当前安全就绪检查。请分别验证新版 Code 会话、睡眠唤醒、重新登录和长期连续使用。
 
 ## 本地预览监听核验
+
+v1.17.0 移除启动环境中的 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 与 `DISABLE_TELEMETRY` 注入以恢复 Claude 会话远程控制（Remote Control），保留全部网络隔离、代理、防火墙与防更新围栏；同时新增 `ClaudeGuard-ExitLog.psm1`、`Get-ClaudeExitLog.ps1` 与安全入口「闪退日志」窗口，记录每次 Claude 闪退、崩溃、启动失败、风控终止或守护终止的时间与多源原因（保存在本机 `private/claude-exit.log` 与 `private/claude-exit-events.jsonl`，切勿公开 `private` 目录）。已有部署更新核心脚本后需通过受控维护同步 `GuardHash` 与 `SupervisorHash`，退出并重开 Claude Desktop 即可启用远程控制修复。
 
 v1.16.1 同步更新运行安全模块（`ClaudeGuard-Runtime.psm1`、`Read-ClaudeProcessEnvironment.py`）与安全入口。独立本地预览现完整支持 Python 常见解释器参数（`-I`/`-B`/`-X` 等）与 Node 安全参数、扩展常见本地开发框架（Uvicorn/FastAPI/Flask/Streamlit/Hypercorn/Waitress/Next/Webpack/Astro/Nuxt 等）、支持经 Claude 或 `Start-ClaudeLocalPreview.ps1` 启动后清理自身环境变量的子进程沿存活同账号父进程继承核验，并支持在仅留本机的 `private/approved-local-previews.json` 中按精确解析后的可执行文件与脚本路径显式登记自定义本地应用（禁止裸解释器与代理/隧道程序、默认仅允许纯回环监听、仍强制核验同账号身份、干净代理/TLS 环境及全量出站 TCP 审计，仍无端口白名单）。已有部署更新运行模块后需通过受控维护（点击“维护版本”完成同账号管理员核验）刷新 `RuntimeHash` 与 `EnvironmentReaderHash` 并恢复守护。
 

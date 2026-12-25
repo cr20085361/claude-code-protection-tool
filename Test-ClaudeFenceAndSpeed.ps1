@@ -12,12 +12,21 @@ function Require([bool]$Ok,[string]$Name){if(-not $Ok){throw ('Fence/speed regre
 $scratch=Join-Path ([IO.Path]::GetTempPath()) ('ClaudeFenceSpeed-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $scratch,(Join-Path $scratch 'app\resources')
 try {
-    # 1. Process-level environment hardening: TZ / LANG / telemetry / proxy invariants
-    $state=[pscustomobject]@{ConfigDir='C:\fixture\cfg';ProxyUrl='http://127.0.0.1:10818'}
-    $envMap=New-GuardDesktopEnvironment $state
+    # 1. Process-level environment hardening: TZ / LANG / proxy invariants while preserving Remote Control flags
+    $prevNonEssential=[Environment]::GetEnvironmentVariable('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC','Process')
+    $prevTelemetry=[Environment]::GetEnvironmentVariable('DISABLE_TELEMETRY','Process')
+    try {
+        [Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC','1','Process')
+        [Environment]::SetEnvironmentVariable('DISABLE_TELEMETRY','1','Process')
+        $state=[pscustomobject]@{ConfigDir='C:\fixture\cfg';ProxyUrl='http://127.0.0.1:10818'}
+        $envMap=New-GuardDesktopEnvironment $state
+    } finally {
+        [Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',$prevNonEssential,'Process')
+        [Environment]::SetEnvironmentVariable('DISABLE_TELEMETRY',$prevTelemetry,'Process')
+    }
     Require ($envMap['HTTP_PROXY'] -eq 'http://127.0.0.1:10818' -and $envMap['HTTPS_PROXY'] -eq 'http://127.0.0.1:10818' -and $envMap['ALL_PROXY'] -eq 'http://127.0.0.1:10818') 'desktop-env-retains-fixed-proxy'
-    Require ($envMap['DISABLE_AUTOUPDATER'] -eq '1' -and $envMap['NODE_TLS_REJECT_UNAUTHORIZED'] -eq '1') 'desktop-env-retains-autoupdater-and-tls-guards'
-    Require ($envMap['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] -eq '1' -and $envMap['DISABLE_TELEMETRY'] -eq '1' -and $envMap['DISABLE_ERROR_REPORTING'] -eq '1') 'desktop-env-disables-nonessential-telemetry'
+    Require ($envMap['DISABLE_AUTOUPDATER'] -eq '1' -and $envMap['DISABLE_ERROR_REPORTING'] -eq '1' -and $envMap['NODE_TLS_REJECT_UNAUTHORIZED'] -eq '1') 'desktop-env-retains-autoupdater-error-reporting-and-tls-guards'
+    Require (($null -eq $envMap['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']) -and ($null -eq $envMap['DISABLE_TELEMETRY'])) 'desktop-env-clears-remote-control-blocking-flags'
     Require ($envMap['LANG'] -eq 'en_US.UTF-8' -and -not [string]::IsNullOrWhiteSpace($envMap['TZ']) -and $envMap['TZ'] -ne 'Asia/Shanghai') 'desktop-env-sets-non-cn-locale-and-timezone'
     Require ((Get-GuardTimezoneForCountry 'US') -eq 'America/Los_Angeles' -and (Get-GuardTimezoneForCountry 'JP') -eq 'Asia/Tokyo' -and (Get-GuardTimezoneForCountry 'GB') -eq 'Europe/London') 'country-timezone-mapping-works'
 

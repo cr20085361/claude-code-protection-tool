@@ -6,6 +6,8 @@ $supervisorStarted=[Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniver
 try {
     Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard.psm1') -Force
     Import-Module (Join-Path $PSScriptRoot 'ClaudeGuard-Runtime.psm1') -Force
+    $exitLogModule=Join-Path $PSScriptRoot 'ClaudeGuard-ExitLog.psm1'
+    if(Test-Path -LiteralPath $exitLogModule){try{Import-Module $exitLogModule -Force}catch{}}
 }catch{
     # 模块初始化失败也保留可核查 fatal；不依赖尚未成功导入的函数。
     $fatalReason=$_.Exception.Message;$fatalTime=[datetime]::UtcNow.ToString('o')
@@ -51,6 +53,61 @@ $lastFailureReason=$null
 $proxyPid=$null
 $phase='Starting'
 $phaseStarted=[datetime]::UtcNow.ToString('o')
+$trackedDesktops=@{}
+function Sync-SupervisorDesktopTracker {
+    if(-not $deployment -or -not $deployment.PSObject.Properties['Desktop'] -or -not $deployment.Desktop -or [string]::IsNullOrWhiteSpace([string]$deployment.Desktop.Path)){return}
+    if(-not (Get-Command Write-GuardObservedDesktopExit -ErrorAction SilentlyContinue)){return}
+    try {
+        $desktopPath=[string]$deployment.Desktop.Path
+        $liveList=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -eq $desktopPath -and
+            $_.PSObject.Properties['CommandLine'] -and
+            -not [string]::IsNullOrWhiteSpace([string]$_.CommandLine) -and
+            [string]$_.CommandLine -notmatch '(?i)(?:^|\s)--type='
+        })
+        $liveIds=[Collections.Generic.HashSet[int]]::new()
+        foreach($p in $liveList){
+            $pidVal=[int]$p.ProcessId
+            if($pidVal -le 0){continue}
+            $null=$liveIds.Add($pidVal)
+            if(-not $trackedDesktops.ContainsKey($pidVal)){
+                try {
+                    $procObj=Get-Process -Id $pidVal -ErrorAction Stop
+                    if($procObj -is [Diagnostics.Process]){
+                        $null=$procObj.Handle
+                        $trackedDesktops[$pidVal]=@{Handle=$procObj;StartedUtc=$procObj.StartTime.ToUniversalTime()}
+                    }
+                } catch {}
+            }
+        }
+        $trackedKeys=@($trackedDesktops.Keys)
+        foreach($pidKey in $trackedKeys){
+            $entry=$trackedDesktops[$pidKey]
+            $procObj=$entry.Handle
+            $exited=$false
+            try { if($procObj -and $procObj.HasExited){$exited=$true} } catch { $exited=(-not $liveIds.Contains($pidKey)) }
+            if(-not $exited -and -not $liveIds.Contains($pidKey)){$exited=$true}
+            if($exited){
+                $exitCode=$null
+                $exitTimeUtc=[datetime]::UtcNow
+                try {
+                    if($procObj){
+                        $null=$procObj.WaitForExit(0)
+                        if($procObj.HasExited){
+                            $exitCode=[int]$procObj.ExitCode
+                            $exitTimeUtc=$procObj.ExitTime.ToUniversalTime()
+                        }
+                    }
+                } catch {}
+                try { if($procObj){$procObj.Dispose()} } catch {}
+                $trackedDesktops.Remove($pidKey)
+                try {
+                    $null=Write-GuardObservedDesktopExit -ProcessId $pidKey -StartedUtc $entry.StartedUtc -ExitTimeUtc $exitTimeUtc -ExitCode $exitCode -RootPath (Get-GuardPath '.')
+                } catch {}
+            }
+        }
+    } catch {}
+}
 function Write-SupervisorEvent([string]$Kind,$Data) {
     if((Test-Path $log) -and (Get-Item $log).Length -gt 524288){[IO.File]::Move($log,$log+'.previous',$true)}
     [IO.File]::AppendAllText($log,(@{Time=[datetime]::UtcNow.ToString('o');Kind=$Kind;Data=$Data}|ConvertTo-Json -Depth 6 -Compress)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
@@ -102,6 +159,19 @@ function Stop-SupervisorActiveSessions([string]$Trigger,[string]$Detail) {
     }
     $script:activeCodeCount=0
     Write-SupervisorEvent 'ProtectedSessionStopped' @{RunId=$RunId;Trigger=$Trigger;Reason=$Detail;DetectedCount=$active.Count;StoppedCount=$stoppedCount;ConsecutiveFailures=$failures}
+    if(Get-Command Write-GuardExitEvent -ErrorAction SilentlyContinue){
+        try {
+            $affected=@($active | ForEach-Object { [int]$_.ProcessId } | Where-Object { $_ -gt 0 })
+            $triggerText=switch($Trigger){
+                'SafetyHold'           {'安全暂停保护终止'}
+                'UpgradeRequired'      {'检测到未核准版本升级，已保护性终止'}
+                'ProxyBackoff'         {'专用代理重试进入退避，已保护性终止'}
+                'InterfaceUnavailable' {'绑定物理网卡不可用，已保护性终止'}
+                default                {'守护保护性终止 ('+$Trigger+')'}
+            }
+            $null=Write-GuardExitEvent -Category 'GuardTerminated' -Source 'Supervisor' -Trigger $Trigger -Reason ($triggerText+'：'+$Detail) -AffectedPids $affected -Evidence ([pscustomobject]@{Detail=$Detail;StoppedCount=$stoppedCount;ConsecutiveFailures=$failures}) -RegisterSuppress -RootPath (Get-GuardPath '.')
+        } catch {}
+    }
     return $stoppedCount
 }
 function Assert-SupervisorHashes {
@@ -181,7 +251,19 @@ try {
                         }
                     }catch{Write-Warning 'Could not append runtime reader diagnostics; see runtime-safety.json.'}
                 }
-                if(-not $runtime.Safe){Stop-GuardUnsafeRuntime $runtime;throw ('Runtime safety mismatch: '+($runtime.Issues -join ','))}
+                if(-not $runtime.Safe){
+                    if(Get-Command Write-GuardExitEvent -ErrorAction SilentlyContinue){
+                        try {
+                            $rtPids=@(if($runtime.PSObject.Properties['OwnedPids']){$runtime.OwnedPids}elseif($runtime.PSObject.Properties['OwnedProcesses']){$runtime.OwnedProcesses | ForEach-Object { $_.Pid }})
+                            $connSummary=''
+                            if($runtime.PSObject.Properties['UnexpectedConnections'] -and @($runtime.UnexpectedConnections).Count -gt 0){
+                                $connSummary='异常连接: '+(@($runtime.UnexpectedConnections | Select-Object -First 4 | ForEach-Object { '{0}:{1}({2},PID={3})' -f $_.RemoteAddress,$_.RemotePort,$_.State,$_.OwningProcess }) -join ', ')
+                            }
+                            $null=Write-GuardExitEvent -Category 'GuardTerminated' -Source 'SupervisorRuntimeSafety' -Trigger 'RuntimeSafety' -Reason ('运行时安全巡检未通过，保护守护已终止受保护会话：'+($runtime.Issues -join ', ')) -AffectedPids @($rtPids | ForEach-Object { [int]$_ } | Where-Object { $_ -gt 0 }) -Evidence ([pscustomobject]@{Detail=$connSummary}) -RegisterSuppress -RootPath (Get-GuardPath '.')
+                        } catch {}
+                    }
+                    Stop-GuardUnsafeRuntime $runtime;throw ('Runtime safety mismatch: '+($runtime.Issues -join ','))
+                }
                 $lastSafetyCheck=[datetime]::UtcNow.ToString('o');$nextSafetyCheck=$safetyStarted.AddSeconds(60)
                 Complete-SupervisorPhase
             }else{Complete-SupervisorPhase}
@@ -229,6 +311,7 @@ try {
                 $null=Stop-SupervisorActiveSessions 'UpgradeRequired' $reason
             }
             $phase='Idle';$phaseStarted=[datetime]::UtcNow.ToString('o')
+            Sync-SupervisorDesktopTracker
         }catch [OperationCanceledException] {
         }catch{
             $reason=$_.Exception.Message

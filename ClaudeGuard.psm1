@@ -727,12 +727,13 @@ function Get-GuardTimezoneForCountry([string]$CountryCode) {
 function New-GuardDesktopEnvironment($State) {
     $environment=@{}
     foreach ($k in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
-        if ([string]$k -match '^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|CLAUDE_ENV_FILE$|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$|NO_PROXY$|BEDROCK_|AWS_|GOOGLE_|VERTEX_|AZURE_|NODE_OPTIONS$|ELECTRON_RUN_AS_NODE$|NODE_TLS_REJECT_UNAUTHORIZED$|NODE_EXTRA_CA_CERTS$|SSL_CERT_|CURL_CA_BUNDLE$|REQUESTS_CA_BUNDLE$|GLOBAL_AGENT_HTTP_PROXY$|npm_config_(proxy|https_proxy|noproxy)$)') { $environment[[string]$k]=$null }
+        if ([string]$k -match '^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|CLAUDE_ENV_FILE$|DISABLE_TELEMETRY$|DISABLE_GROWTHBOOK$|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$|NO_PROXY$|BEDROCK_|AWS_|GOOGLE_|VERTEX_|AZURE_|NODE_OPTIONS$|ELECTRON_RUN_AS_NODE$|NODE_TLS_REJECT_UNAUTHORIZED$|NODE_EXTRA_CA_CERTS$|SSL_CERT_|CURL_CA_BUNDLE$|REQUESTS_CA_BUNDLE$|GLOBAL_AGENT_HTTP_PROXY$|npm_config_(proxy|https_proxy|noproxy)$)') { $environment[[string]$k]=$null }
     }
     $environment['CLAUDE_CONFIG_DIR']=$State.ConfigDir
     $environment['DISABLE_AUTOUPDATER']='1'
-    $environment['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']='1'
-    $environment['DISABLE_TELEMETRY']='1'
+    # 不注入 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC / DISABLE_TELEMETRY，
+    # 避免 Claude Code 跳过远程特性开关（GrowthBook）导致会话 Remote Control 初始化失败；
+    # 仍保留 DISABLE_AUTOUPDATER / DISABLE_ERROR_REPORTING 及全量代理、防火墙、WebRTC/DNS、TZ/LANG 围栏。
     $environment['DISABLE_ERROR_REPORTING']='1'
     $country='US'
     $egressFile=Get-GuardPath 'private\last-good-egress.json'
@@ -947,14 +948,32 @@ function Start-GuardDesktop([datetime]$DeadlineUtc=[datetime]::MaxValue) {
         Assert-GuardLaunchedRuntime $proc.Id $proc.StartTime $DeadlineUtc
         $null=Get-GuardVerifiedEgress
     } catch {
+        $launchErr=$_.Exception.Message
+        $stoppedPids=@($proc.Id)
         # This launch began with no existing Desktop. Stop only its exact executable tree.
         $owned=@(Get-GuardDesktopProcesses)
         $main=@($owned|Where-Object ProcessId -eq $proc.Id)
         if($main.Count -eq 1 -and (Get-Process -Id $proc.Id).StartTime.ToUniversalTime().Ticks -eq $proc.StartTime.ToUniversalTime().Ticks){
             $allowed=@($proc.Id)
             do{$added=@($owned|Where-Object {$_.ParentProcessId -in $allowed -and $_.ProcessId -notin $allowed}|ForEach-Object {$_.ProcessId});$allowed+=$added}while($added.Count)
+            $stoppedPids=@($allowed)
             foreach($ownedPid in $allowed){Stop-Process -Id $ownedPid -ErrorAction SilentlyContinue}
         }
+        try {
+            $exitMod=Get-GuardPath 'ClaudeGuard-ExitLog.psm1'
+            if(Test-Path -LiteralPath $exitMod){
+                Import-Module $exitMod -Force -ErrorAction SilentlyContinue
+                $stderrText=$null
+                $stderrFile=Get-GuardPath 'private\desktop.stderr.log'
+                if(Test-Path -LiteralPath $stderrFile){
+                    $line=@(Get-Content -LiteralPath $stderrFile -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -First 2
+                    if($line){$stderrText=($line -join ' | ')}
+                }
+                $dur=try{[Math]::Max(0.0,([datetime]::UtcNow-$proc.StartTime.ToUniversalTime()).TotalSeconds)}catch{$null}
+                $exitCode=try{if($proc.HasExited){[int]$proc.ExitCode}else{$null}}catch{$null}
+                $null=Write-GuardExitEvent -Category 'LaunchFailed' -Source 'Start-GuardDesktop' -Trigger 'LaunchVerificationFailed' -Reason ('安全入口启动后核验未通过，已停止本次会话：'+$launchErr) -ProcessId $proc.Id -AffectedPids $stoppedPids -ProcessStartedUtc $proc.StartTime.ToUniversalTime().ToString('o') -ExitCode $exitCode -DurationSeconds $dur -Evidence ([pscustomobject]@{StderrHint=$stderrText}) -RegisterSuppress -RootPath $script:Root
+            }
+        } catch {}
         throw
     }
     $proc.Id

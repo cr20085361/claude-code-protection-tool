@@ -5,8 +5,8 @@
     "recorded_at": "2026-10-01T12:03:55+08:00",
     "version_source": null
   },
-  "current_version": "v1.16.1",
-  "completed_iterations": 51,
+  "current_version": "v1.17.0",
+  "completed_iterations": 52,
   "history": [
     {
       "id": "1ed80264-8644-40fd-a830-3d725048fa07",
@@ -1420,6 +1420,21 @@
         "scope": "root-source-and-AGENTS-v1",
         "sha256": "ebac51e7c7fdef4a9d2d302af38c6985b39f188b67fdef88fe1a06157411417e",
         "file_count": 101
+      }
+    },
+    {
+      "id": "e499e7b9-751d-4eed-859b-2353739fe777",
+      "from_version": "v1.16.1",
+      "to_version": "v1.17.0",
+      "level": "minor",
+      "summary": "恢复本地会话远程控制能力（移除启动环境中的 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC 与 DISABLE_TELEMETRY 注入，保留全部网络隔离围栏），并新增 Claude 闪退与异常退出时间/原因诊断日志体系、命令行查询工具与安全入口闪退日志查看器",
+      "verification": "Staging candidate compiled cleanly (v1.17.0 / 1.17.0.0); Test-ClaudeFenceAndSpeed (13), Test-ClaudeExitLog (16), Test-ClaudeSupervisorDecisions, Test-ClaudeNetworkEnv (13), Test-ClaudeIconResources, Test-ClaudeSupervisorHealth (26), Test-ClaudeVersionWindow (26), Test-ClaudeDpiWindow (16508, PerMonitorV2), Test-ClaudeStatusConsistencyWindow (152), Test-ClaudeIterationVersion and Test-ClaudeIconDeployment passed; dedicated proxy PID, guardian RunId and active user Claude sessions preserved continuously.",
+      "recorded_at": "2026-12-25T17:16:55.8419557+08:00",
+      "source_fingerprint": {
+        "algorithm": "sha256",
+        "scope": "root-source-and-AGENTS-v1",
+        "sha256": "de40830597ac6cafdef390723a6f9ef6d44e34f37b5f76f88031d6f0665c409d",
+        "file_count": 104
       }
     }
   ],
